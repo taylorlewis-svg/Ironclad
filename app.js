@@ -36,7 +36,8 @@
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
   const clone = o => JSON.parse(JSON.stringify(o));
-  const LB = 2.20462;
+  const LB = 2.20462,
+    KM = 1.60934;
 
   /* ---------- library ---------- */
   const MUS = {
@@ -399,6 +400,14 @@
   /* patch notes, newest first: [version, date, changes] */
   const PATCH = [
     [
+      '0.8',
+      'Dec 15, 2026',
+      [
+        'Under-the-hood cleanup so the app stays sturdy and quick as your log grows. Everything works the same as 0.7.',
+        'Extra protection for your saved data: it saves the moment you leave the app, and a damaged entry can no longer break a screen.'
+      ]
+    ],
+    [
       '0.7',
       'Dec 14, 2026',
       [
@@ -452,10 +461,19 @@
   ];
   const BENCH = 'barbell-bench-press',
     SQUAT = 'barbell-back-squat',
-    VER = '0.7';
+    VER = '0.8'; /* also shown in the header (set below) and in sw.js's cache name */
 
   /* ---------- state ---------- */
+  /* Everything is saved as JSON under one localStorage key:
+     S = {settings, workouts:[{id,date,day,free,name,ts,ex:[{id,sets:[{w,r,wu,l?}],uni?,up?}]}], cardio:[...], bw:{list:[{d,w}]}, active, activeT}
+     Weights are always stored in lb. Old saves are upgraded in fillSettings, so never rename a stored field. */
   const LS = 'ironclad.v1';
+  const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+  const arr = x => (Array.isArray(x) ? x : []);
+  /* Stats are cached so screens stay quick as the log grows. The cache is cleared on every save and every render. */
+  let memo = {};
+  const dirty = () => (memo = {});
+  const cached = (k, f) => (k in memo ? memo[k] : (memo[k] = f()));
   function blankSettings() {
     return {
       v: 3,
@@ -480,8 +498,18 @@
     };
   }
   function fillSettings(s) {
-    const b = blankSettings();
-    s = Object.assign(b, s || {});
+    const b = blankSettings(),
+      d0 = blankSettings();
+    s = Object.assign(b, isObj(s) ? s : {});
+    /* repair wrong types first, so a damaged save or backup can't break the app; good values pass through untouched */
+    for (const k of ['shifts', 'skips', 'custom', 'tested']) if (!Array.isArray(s[k])) s[k] = d0[k];
+    for (const k of ['days', 'targets', 'notes', 'up', 'uni']) if (!isObj(s[k])) s[k] = d0[k];
+    if (!Array.isArray(s.week) || s.week.length !== 7) s.week = d0.week;
+    if (!isObj(s.rest)) s.rest = null;
+    for (const k in s.days) if (!isObj(s.days[k])) delete s.days[k];
+    for (const k in s.targets) if (!Array.isArray(s.targets[k]) || s.targets[k].length !== 2) delete s.targets[k];
+    s.custom = s.custom.filter(c => isObj(c) && c.id);
+    s.tested = s.tested.filter(isObj);
     for (const k in TARGETS0) if (!s.targets[k]) s.targets[k] = [...TARGETS0[k]];
     if ((s.v || 0) < 3) {
       for (const k in DAYS0) s.days[k] = clone(DAYS0[k]);
@@ -494,32 +522,69 @@
     s.rest = s.rest || { on: false, sec: 120 };
     for (const k in s.days) {
       const d = s.days[k];
-      d.p = d.p || [];
-      d.x = d.x || [];
+      d.p = arr(d.p);
+      d.x = arr(d.x);
       while (d.x.length < d.p.length) d.x.push('');
     }
     if (!s.days.rest) s.days.rest = { n: 'Rest', p: [], x: [] };
+    for (const i in s.week) if (!s.days[s.week[i]]) s.week[i] = 'rest';
     s.theme = s.theme || 'auto';
     s.mode = s.mode || 'week';
     if (!Array.isArray(s.rot)) s.rot = ['push', 'pull', 'legs'].filter(k => s.days[k]);
-    s.up = s.up || {};
-    s.uni = s.uni || {};
+    s.rot = s.rot.filter(k => typeof k === 'string');
     if (!Array.isArray(s.mx) || !s.mx.length) s.mx = [BENCH, SQUAT];
     return s;
   }
   function blank() {
     return { settings: blankSettings(), workouts: [], cardio: [], bw: { list: [], _t: 0 }, active: null, activeT: 0 };
   }
-  let S = blank();
-  try {
-    const j = JSON.parse(localStorage.getItem(LS) || 'null');
-    if (j && j.settings) {
-      S = Object.assign(blank(), j);
-      S.settings = fillSettings(S.settings);
+  /* drop records too damaged to show (no id or date) and repair missing lists; returns how many were dropped */
+  function cleanData(j) {
+    let lost = 0;
+    const keep = (l, ok) => {
+      const a = arr(l),
+        out = a.filter(ok);
+      lost += a.length - out.length;
+      return out;
+    };
+    const cleanEx = (l, needId) =>
+      keep(l, e => isObj(e) && (!needId || e.id)).map(e => ((e.sets = keep(e.sets, isObj)), e));
+    j.workouts = keep(j.workouts, w => isObj(w) && w.id != null && typeof w.date === 'string').map(
+      w => ((w.ex = cleanEx(w.ex, true)), w)
+    );
+    j.cardio = keep(j.cardio, c => isObj(c) && typeof c.date === 'string');
+    if (!isObj(j.bw)) j.bw = { list: [], _t: 0 };
+    j.bw.list = keep(j.bw.list, x => isObj(x) && typeof x.d === 'string' && typeof x.w === 'number');
+    if (j.active != null && !(isObj(j.active) && typeof j.active.date === 'string')) {
+      j.active = null;
+      lost++;
     }
-  } catch (e) {}
+    if (j.active) j.active.ex = cleanEx(j.active.ex, false);
+    return lost;
+  }
+  let S = blank(),
+    loadProblem = false;
+  {
+    const raw = localStorage.getItem(LS);
+    try {
+      const j = JSON.parse(raw || 'null');
+      if (isObj(j) && j.settings) {
+        S = Object.assign(blank(), j);
+        if (cleanData(S)) loadProblem = true;
+        S.settings = fillSettings(S.settings);
+      } else if (raw) loadProblem = true;
+    } catch (e) {
+      loadProblem = true;
+    }
+    /* never silently overwrite a save we couldn't fully read: keep the original text next to it */
+    if (loadProblem)
+      try {
+        localStorage.setItem(LS + '.unreadable', raw);
+      } catch (e) {}
+  }
   let EX = {};
   function buildEx() {
+    dirty();
     EX = clone(EXB);
     for (const c of S.settings.custom)
       EX[c.id] = {
@@ -541,6 +606,7 @@
   const fwu = lb => fw(lb) + ' ' + U();
   const fint = n => Math.round(n).toLocaleString('en-US');
   const dU = () => (U() === 'kg' ? 'km' : 'mi');
+  const fdist = mi => Math.round((U() === 'kg' ? mi * KM : mi) * 100) / 100; /* distances are stored in miles */
   const e1 = (w, r) => (!w || !r || r > 12 ? 0 : r === 1 ? w : w * (1 + r / 30));
   const rr = s => Math.max(s.r || 0, s.l || 0); /* best side, for 1RM/PRs */
   const rv = s => (s.r || 0) + (s.l || 0); /* both sides count toward volume */
@@ -559,11 +625,14 @@
   const fws = (id, w) => (isBW(id) ? (w ? 'BW+' + fw(w) : 'BW') : fw(w));
   const fs = (id, s) => (s.wu ? 'W ' : '') + fws(id, s.w) + '×' + fr(s);
 
-  /* ---------- storage: local + Claude account ---------- */
+  /* ---------- storage ---------- */
+  /* every change goes through saveLocal(): it clears cached stats and writes to the phone shortly after */
   let lsT;
   function saveLocal() {
+    dirty();
     clearTimeout(lsT);
     lsT = setTimeout(() => {
+      lsT = null;
       try {
         localStorage.setItem(LS, JSON.stringify(S));
       } catch (e) {
@@ -571,12 +640,18 @@
       }
     }, 120);
   }
-  window.addEventListener('pagehide', () => {
+  /* write right away when the app is closed or sent to the background (iOS may not fire pagehide) */
+  function flushSave() {
+    clearTimeout(lsT);
+    lsT = null;
     try {
       localStorage.setItem(LS, JSON.stringify(S));
     } catch (e) {}
+  }
+  window.addEventListener('pagehide', flushSave);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && lsT) flushSave();
   });
-  const put = () => saveLocal();
   const saveSettings = () => {
     S.settings._t = Date.now();
     saveLocal();
@@ -599,17 +674,24 @@
   }
 
   /* ---------- derived ---------- */
-  const sortW = () =>
-    [...S.workouts].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0)));
-  function hist(exId, excl) {
-    const out = [];
-    for (const w of sortW()) {
-      if (w.id === excl) continue;
-      const e = w.ex.find(x => x.id === exId);
-      if (e) out.push({ w, sets: e.sets });
-    }
-    return out;
-  }
+  /* workouts newest first (a fresh copy each call, callers may reverse it) */
+  const sortedW = () =>
+    cached('sorted', () =>
+      [...S.workouts].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0)))
+    );
+  const sortW = () => sortedW().slice();
+  /* lift id -> [{w, sets}] newest first, using the first entry of that lift in each workout */
+  const byEx = () =>
+    cached('byEx', () => {
+      const m = {};
+      for (const w of sortedW())
+        for (const e of w.ex) {
+          const l = (m[e.id] = m[e.id] || []);
+          if (!l.length || l[l.length - 1].w !== w) l.push({ w, sets: e.sets });
+        }
+      return m;
+    });
+  const hist = (exId, excl) => (byEx()[exId] || []).filter(h => h.w.id !== excl);
   function bestOf(sets, id, d) {
     let mw = 0,
       me = 0,
@@ -639,12 +721,10 @@
       me = 0,
       mr = 0,
       n = 0;
-    for (const o of S.workouts) {
-      if (!before(o, w)) continue;
-      const e = o.ex.find(x => x.id === exId);
-      if (!e) continue;
+    for (const h of byEx()[exId] || []) {
+      if (!before(h.w, w)) continue;
       n++;
-      const b = bestOf(e.sets, exId, o.date);
+      const b = h.best || (h.best = bestOf(h.sets, exId, h.w.date));
       mw = Math.max(mw, b.mw);
       me = Math.max(me, b.me);
       mr = Math.max(mr, b.mr);
@@ -839,13 +919,19 @@
   /* ---------- render ---------- */
   function render() {
     charts = [];
-    document.documentElement.scrollTop;
+    dirty();
     const v = $('#view');
     for (const b of document.querySelectorAll('#tabs button')) {
       b.classList.toggle('on', b.dataset.t === tab);
       b.classList.toggle('live', b.dataset.t === 'workout' && !!S.active);
     }
-    v.innerHTML = { home: vHome, workout: vWorkout, history: vHistory, progress: vProgress, setup: vSetup }[tab]();
+    try {
+      v.innerHTML = { home: vHome, workout: vWorkout, history: vHistory, progress: vProgress, setup: vSetup }[tab]();
+    } catch (err) {
+      /* a bug or damaged record must never lock you out of your log: show a way to save a backup instead */
+      console.error(err);
+      v.innerHTML = `<div class="card"><h3>Something went wrong showing this page</h3><p class="sm mute">Your log is still saved on this phone. Try another tab or reload the app. You can also save a backup now.</p><div class="row"><button class="btn sm" data-act="dlBk">Download backup</button><button class="btn sm" data-act="copyBk">Copy backup</button></div></div>`;
+    }
     requestAnimationFrame(drawCharts);
     if (kf) kpMark();
   }
@@ -1012,7 +1098,7 @@
     return `<button class="li chev" data-act="openW" data-id="${esc(w.id)}"><div class="grow"><div class="t1">${esc(w.name)}${n ? `<span class="pr">${n} PR</span>` : ''}</div><div class="t2">${fdate(w.date)} · ${w.ex.length} lift${w.ex.length === 1 ? '' : 's'} · ${wSets(w)} sets · ${fint(toU(wVol(w)))} ${U()}</div></div></button>`;
   };
   const cRow = c =>
-    `<button class="li" data-act="openC" data-id="${esc(c.id)}"><div class="grow"><div class="t1">${esc(CA[c.act]?.n || c.act)}</div><div class="t2">${fdate(c.date)} · ${c.min ? c.min + ' min' : ''}${c.dist ? ' · ' + Math.round((U() === 'kg' ? c.dist * 1.60934 : c.dist) * 100) / 100 + ' ' + dU() : ''}${c.note ? ' · ' + esc(c.note) : ''}</div></div><div class="r t2">Cardio</div></button>`;
+    `<button class="li" data-act="openC" data-id="${esc(c.id)}"><div class="grow"><div class="t1">${esc(CA[c.act]?.n || c.act)}</div><div class="t2">${fdate(c.date)} · ${c.min ? c.min + ' min' : ''}${c.dist ? ' · ' + fdist(c.dist) + ' ' + dU() : ''}${c.note ? ' · ' + esc(c.note) : ''}</div></div><div class="r t2">Cardio</div></button>`;
 
   /* ---------- workout ---------- */
   function vWorkout() {
@@ -1102,12 +1188,15 @@
     h += `</div><div class="row" style="margin-top:8px"><button class="btn sm" data-act="addSet" data-i="${i}">+ Set</button><button class="btn sm" data-act="openEx" data-ex="${esc(e.id)}">History</button><span class="sm mute grow" style="text-align:right">Tap a set number to mark a warm-up</span></div></div>`;
     return h;
   }
+  /* only one workout at a time: returns true (and points you to it) if one is already going */
+  function busy(stay) {
+    if (!S.active) return false;
+    toast('Finish or discard the workout in progress first');
+    if (!stay) go('workout');
+    return true;
+  }
   function startW(day, name, free) {
-    if (S.active) {
-      toast('Finish or discard the workout in progress first');
-      go('workout');
-      return;
-    }
+    if (busy()) return;
     const dd = S.settings.days[day],
       ex =
         !free && dd
@@ -1117,7 +1206,7 @@
             })
           : [];
     S.active = { id: uid(), date: today(), day, free: !!free, name: name || dayName(day), ex, ts: Date.now() };
-    saveActive(true);
+    saveActive();
     closeSheet();
     go('workout');
   }
@@ -1125,10 +1214,9 @@
     const ls = id ? hist(id)[0] : null,
       n = ls ? Math.max(1, work(ls.sets).length) : 2,
       u = id && S.settings.uni[id];
-    return Array.from({ length: n }, () =>
-      u ? { w: null, r: null, l: null, wu: false } : { w: null, r: null, wu: false }
-    );
+    return Array.from({ length: n }, () => newSet(u));
   };
+  const newSet = uni => (uni ? { w: null, r: null, l: null, wu: false } : { w: null, r: null, wu: false });
   let swapIdx = null;
   /* add-lift picker: today's patterns, then every other pattern in the same body region (upper/lower), then the rest */
   function pickPattern() {
@@ -1209,7 +1297,7 @@
       return;
     }
     A.ex.push({ id, pat: EX[id]?.pat, sets: mkSets(id), uni: !!S.settings.uni[id] });
-    saveActive(true);
+    saveActive();
     closeSheet();
     render();
     setTimeout(() => {
@@ -1270,7 +1358,7 @@
     else S.workouts.push(w);
     saveW(w);
     S.active = null;
-    saveActive(true);
+    saveActive();
     const prs = prsOf(w);
     go('home');
     sheet(
@@ -1957,13 +2045,7 @@
       ['Date', 'Activity', 'Minutes', 'Distance (' + dU() + ')', 'Note'],
       ...[...S.cardio]
         .sort((a, b) => (a.date < b.date ? -1 : 1))
-        .map(c => [
-          c.date,
-          CA[c.act]?.n || c.act,
-          c.min || '',
-          c.dist ? Math.round((U() === 'kg' ? c.dist * 1.60934 : c.dist) * 100) / 100 : '',
-          c.note || ''
-        ])
+        .map(c => [c.date, CA[c.act]?.n || c.act, c.min || '', c.dist ? fdist(c.dist) : '', c.note || ''])
     ];
     const wb = XLSX.utils.book_new();
     for (const [name, rows, wd] of [
@@ -2008,6 +2090,8 @@
 
   /* ---------- actions ---------- */
   const getSet = b => S.active.ex[+b.dataset.i].sets[+b.dataset.j];
+  const backupText = () =>
+    JSON.stringify({ ironclad: 1, settings: S.settings, workouts: S.workouts, cardio: S.cardio, bw: S.bw });
   const ACT = {
     tab: b => {
       closeSheet();
@@ -2027,11 +2111,7 @@
     },
     start: b => startW(b.dataset.day),
     anyDay: () => {
-      if (S.active) {
-        toast('Finish or discard the workout in progress first');
-        go('workout');
-        return;
-      }
+      if (busy()) return;
       sheet(
         shd('Train anyway') +
           `<p class="sm mute">Pick one of your programmed days, or go freestyle. Your split stays where it is.</p><div class="list">${Object.keys(
@@ -2048,11 +2128,7 @@
       );
     },
     free: () => {
-      if (S.active) {
-        toast('Finish or discard the workout in progress first');
-        go('workout');
-        return;
-      }
+      if (busy()) return;
       sheet(
         shd('Freestyle workout') +
           `<p class="mute sm">Off-split session. It won't move your split.</p><label class="f" for="fn">Name</label><input id="fn" placeholder="e.g. Arms"><p class="sm mute" style="margin-top:12px">Show patterns from</p><div class="list">${Object.keys(
@@ -2271,18 +2347,18 @@
     rmEx: b => {
       const i = +b.dataset.i,
         e = S.active.ex.splice(i, 1)[0];
-      saveActive(true);
+      saveActive();
       closeSheet();
       render();
       toast('Removed ' + (e.id ? exName(e.id) : PAT[e.pat]?.n), () => {
         S.active.ex.splice(i, 0, e);
-        saveActive(true);
+        saveActive();
         render();
       });
     },
     addSet: b => {
       const e = S.active.ex[+b.dataset.i];
-      e.sets.push(e.uni ? { w: null, r: null, l: null, wu: false } : { w: null, r: null, wu: false });
+      e.sets.push(newSet(e.uni));
       saveActive();
       render();
     },
@@ -2301,11 +2377,11 @@
     discard: () => {
       const a = S.active;
       S.active = null;
-      saveActive(true);
+      saveActive();
       go(a.edit ? 'history' : 'home');
       toast(a.edit ? 'Edit cancelled' : 'Workout discarded', () => {
         S.active = a;
-        saveActive(true);
+        saveActive();
         go('workout');
       });
     },
@@ -2329,9 +2405,10 @@
     openExAll: b => openEx(b.dataset.ex, true),
     openW: b => openW(b.dataset.id),
     delW: b => {
-      const i = S.workouts.findIndex(w => w.id === b.dataset.id),
-        w = S.workouts.splice(i, 1)[0];
-      put('w_' + w.id, null);
+      const i = S.workouts.findIndex(w => w.id === b.dataset.id);
+      if (i < 0) return closeSheet();
+      const w = S.workouts.splice(i, 1)[0];
+      saveLocal();
       closeSheet();
       render();
       toast('Workout deleted', () => {
@@ -2341,14 +2418,12 @@
       });
     },
     editW: b => {
-      if (S.active) {
-        toast('Finish or discard the workout in progress first');
-        return;
-      }
+      if (busy(true)) return;
       const w = S.workouts.find(x => x.id === b.dataset.id);
+      if (!w) return closeSheet();
       S.active = clone(w);
       S.active.edit = true;
-      saveActive(true);
+      saveActive();
       closeSheet();
       go('workout');
     },
@@ -2386,7 +2461,7 @@
         act: b.dataset.a,
         date: $('#cdt').value || today(),
         min,
-        dist: di ? (U() === 'kg' ? di / 1.60934 : di) : 0,
+        dist: di ? (U() === 'kg' ? di / KM : di) : 0,
         note: $('#cn').value.trim()
       };
       S.cardio.push(c);
@@ -2397,15 +2472,17 @@
     },
     openC: b => {
       const c = S.cardio.find(x => x.id === b.dataset.id);
+      if (!c) return;
       sheet(
         shd(esc(CA[c.act]?.n || 'Cardio')) +
-          `<p>${fdate(c.date)}${c.min ? ' · ' + c.min + ' min' : ''}${c.dist ? ' · ' + Math.round((U() === 'kg' ? c.dist * 1.60934 : c.dist) * 100) / 100 + ' ' + dU() : ''}</p>${c.note ? `<p class="mute">${esc(c.note)}</p>` : ''}<button class="btn full" data-act="delC" data-id="${esc(c.id)}">Delete</button>`
+          `<p>${fdate(c.date)}${c.min ? ' · ' + c.min + ' min' : ''}${c.dist ? ' · ' + fdist(c.dist) + ' ' + dU() : ''}</p>${c.note ? `<p class="mute">${esc(c.note)}</p>` : ''}<button class="btn full" data-act="delC" data-id="${esc(c.id)}">Delete</button>`
       );
     },
     delC: b => {
-      const i = S.cardio.findIndex(x => x.id === b.dataset.id),
-        c = S.cardio.splice(i, 1)[0];
-      put('c_' + c.id, null);
+      const i = S.cardio.findIndex(x => x.id === b.dataset.id);
+      if (i < 0) return closeSheet();
+      const c = S.cardio.splice(i, 1)[0];
+      saveLocal();
       closeSheet();
       render();
       toast('Cardio deleted', () => {
@@ -2545,7 +2622,7 @@
       });
     },
     dlBk: () => {
-      const t = JSON.stringify({ ironclad: 1, settings: S.settings, workouts: S.workouts, cardio: S.cardio, bw: S.bw });
+      const t = backupText();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([t], { type: 'application/json' }));
       a.download = 'ironclad-backup-' + today() + '.json';
@@ -2581,7 +2658,7 @@
       render();
     },
     copyBk: async () => {
-      const t = JSON.stringify({ ironclad: 1, settings: S.settings, workouts: S.workouts, cardio: S.cardio, bw: S.bw });
+      const t = backupText();
       try {
         await navigator.clipboard.writeText(t);
         toast('Backup copied. Paste it into a note to keep it.');
@@ -2601,23 +2678,25 @@
       try {
         const f = $('#bkf').files[0],
           j = JSON.parse(f ? await f.text() : $('#bk').value);
-        if (!j.ironclad) throw 0;
+        if (!isObj(j) || !j.ironclad) throw 0;
+        delete j.active;
+        cleanData(j); /* check everything before changing anything */
         S.settings = fillSettings(j.settings);
         saveSettings();
         const have = new Set(S.workouts.map(w => w.id));
-        for (const w of j.workouts || [])
+        for (const w of j.workouts)
           if (!have.has(w.id)) {
             S.workouts.push(w);
             saveW(w);
           }
         const hc = new Set(S.cardio.map(c => c.id));
-        for (const c of j.cardio || [])
+        for (const c of j.cardio)
           if (!hc.has(c.id)) {
             S.cardio.push(c);
             saveC(c);
           }
         const hb = new Set(S.bw.list.map(x => x.d));
-        for (const x of j.bw?.list || []) if (!hb.has(x.d)) S.bw.list.push(x);
+        for (const x of j.bw.list) if (!hb.has(x.d)) S.bw.list.push(x);
         saveBw();
         buildEx();
         applySkin();
@@ -2629,6 +2708,11 @@
       }
     }
   };
+  /* a failed tap shows a note instead of silently doing nothing; the log itself is untouched */
+  function oops(err) {
+    console.error(err);
+    toast('Something went wrong there. Try again, or reload the app.');
+  }
   document.addEventListener('click', e => {
     if (kf && !e.target.closest('#kp') && !e.target.closest('.kpi')) kpClose();
     const b = e.target.closest('[data-act]');
@@ -2636,7 +2720,12 @@
     const f = ACT[b.dataset.act];
     if (f) {
       if (b.dataset.act !== 'closeBg') e.preventDefault();
-      f(b, e);
+      try {
+        const r = f(b, e);
+        if (r && r.catch) r.catch(oops);
+      } catch (err) {
+        oops(err);
+      }
     }
   });
   document.addEventListener('input', e => {
@@ -2672,7 +2761,7 @@
       saveSettings();
     } else if (k === 'adate' && t.value) {
       S.active.date = t.value;
-      saveActive(true);
+      saveActive();
       render();
     }
   });
@@ -2693,8 +2782,11 @@
     if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   }
   matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', applySkin);
+  $('#top .ver').textContent = 'v' + VER;
   applySkin();
   render();
+  if (loadProblem)
+    toast('Part of your saved log couldn’t be read. If anything is missing, restore your latest backup in Setup.');
   try {
     navigator.storage?.persist?.();
   } catch (e) {}
