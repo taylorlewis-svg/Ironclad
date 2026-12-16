@@ -400,6 +400,16 @@
   /* patch notes, newest first: [version, date, changes] */
   const PATCH = [
     [
+      '1.0',
+      'Dec 15, 2026',
+      [
+        'Setup is grouped by purpose: My split, Training, App and Your data.',
+        'Share my setup: send your split as a code, or paste a friend’s code to use theirs. No history is shared.',
+        'Backup reminder on the 1st of Jan, Mar, May, Jul, Sep and Nov, with a one-tap Save backup.',
+        'Trend lines you open with a tap: estimated 1RM for each lift, body weight, and weekly sets over the last 12 weeks.'
+      ]
+    ],
+    [
       '0.8',
       'Dec 15, 2026',
       [
@@ -437,7 +447,7 @@
     [
       '0.4',
       'Dec 9, 2026',
-      ['Train anyway on rest days.', 'All lifts for a movement in one list.', 'First version shared with friends.']
+      ['Train anyway on rest days.', 'All lifts for a movement in one list.', 'First version shared.']
     ],
     [
       '0.3',
@@ -461,7 +471,7 @@
   ];
   const BENCH = 'barbell-bench-press',
     SQUAT = 'barbell-back-squat',
-    VER = '0.8'; /* also shown in the header (set below) and in sw.js's cache name */
+    VER = '1.0'; /* also shown in the header (set below) and in sw.js's cache name */
 
   /* ---------- state ---------- */
   /* Everything is saved as JSON under one localStorage key:
@@ -494,6 +504,8 @@
       up: {},
       uni: {},
       mx: [BENCH, SQUAT],
+      bkLast: bkCycle(today()) /* start of the last backup-reminder period already handled */,
+      bkAt: '' /* date of the last saved or copied backup */,
       _t: 0
     };
   }
@@ -533,6 +545,7 @@
     if (!Array.isArray(s.rot)) s.rot = ['push', 'pull', 'legs'].filter(k => s.days[k]);
     s.rot = s.rot.filter(k => typeof k === 'string');
     if (!Array.isArray(s.mx) || !s.mx.length) s.mx = [BENCH, SQUAT];
+    for (const k of ['bkLast', 'bkAt']) if (typeof s[k] !== 'string') s[k] = d0[k];
     return s;
   }
   function blank() {
@@ -770,6 +783,15 @@
   }
   const wSets = w => w.ex.reduce((a, e) => a + work(e.sets).length, 0);
   const wVol = w => w.ex.reduce((a, e) => a + work(e.sets).reduce((b, s) => b + ld(e.id, s, w.date) * rv(s), 0), 0);
+  /* backup reminders: the 1st of Jan, Mar, May, Jul, Sep and Nov */
+  function bkCycle(d) {
+    const x = pd(d);
+    return ds(new Date(x.getFullYear(), x.getMonth() - (x.getMonth() % 2), 1));
+  }
+  function bkNext(d) {
+    const x = pd(bkCycle(d));
+    return ds(new Date(x.getFullYear(), x.getMonth() + 2, 1));
+  }
   function weekStart(d) {
     const x = pd(d);
     x.setDate(x.getDate() - x.getDay());
@@ -872,6 +894,11 @@
     charts.push({ id, pts, label });
     return `<div class="chart" id="${id}"></div>`;
   }
+  /* trend lines stay folded away until tapped; which ones are open is remembered until the app reloads */
+  const openT = new Set();
+  let trendMus = '';
+  const trendBox = (k, label, inner) =>
+    `<button class="btn sm tbtn" data-act="trend" data-k="${k}" data-l="${esc(label)}" aria-expanded="${openT.has(k)}">${openT.has(k) ? 'Hide' : 'Show'} ${esc(label)}</button><div class="trend"${openT.has(k) ? '' : ' hidden'}>${inner}</div>`;
   function drawCharts() {
     charts = charts.filter(c => document.getElementById(c.id));
     for (const c of charts) {
@@ -1464,6 +1491,7 @@
     );
   }
   function openEx(id, all) {
+    openT.delete('ex');
     const l = hist(id, S.active?.id),
       mi = maxInfo(id),
       note = S.settings.notes[id],
@@ -1488,8 +1516,12 @@
         `<p class="mute sm" style="margin:0">${esc(PAT[EX[id]?.pat]?.n || '')} · ${MUS[EX[id]?.mu] || ''}</p>
  <div class="stats"><div class="stat"><b>${mi.e ? fw(Math.round(mi.e)) : '—'}</b><span>est. 1RM</span></div><div class="stat"><b>${mi.t ? fw(mi.t) : '—'}</b><span>tested max</span></div><div class="stat"><b>${l.length}</b><span>sessions</span></div></div>` +
         (pts.length > 1
-          ? `<p class="sm mute" style="margin:0">Best estimated 1RM per session, ${U()}</p>` +
-            chart(pts, v => String(Math.round(v)))
+          ? trendBox(
+              'ex',
+              '1RM trend',
+              `<p class="sm mute" style="margin:8px 0 0">Best estimated 1RM per session, ${U()}</p>` +
+                chart(pts, v => String(Math.round(v)))
+            )
           : '') +
         `<p class="note" data-act="note" data-ex="${esc(id)}">${note ? 'Note: ' + esc(note) : '+ Add a note'}</p>` +
         (shown.length
@@ -1498,6 +1530,36 @@
         (!all && l.length > 5
           ? `<button class="btn full" data-act="openExAll" data-ex="${esc(id)}" style="margin-top:10px">Show all ${l.length} sessions</button>`
           : '')
+    );
+  }
+
+  /* weekly working sets for the last 12 weeks (this week so far is the last point), for one muscle or all lifting */
+  function setsTrend() {
+    const first = S.workouts.reduce((a, w) => (!a || w.date < a ? w.date : a), ''),
+      cur = weekStart(today()),
+      pts = [];
+    for (let i = 11; i >= 0; i--) {
+      const ws = addD(cur, -7 * i);
+      if (!first || ws < weekStart(first)) continue;
+      const end = addD(ws, 7);
+      pts.push({
+        x: ws,
+        y: trendMus
+          ? weekVol(ws)[trendMus]
+          : S.workouts.filter(w => w.date >= ws && w.date < end).reduce((a, w) => a + wSets(w), 0)
+      });
+    }
+    const t = trendMus && S.settings.targets[trendMus];
+    return (
+      `<select data-in="tmus" aria-label="Muscle" style="margin-top:8px"><option value="">All working sets</option>${Object.keys(
+        MUS
+      )
+        .map(k => `<option value="${k}" ${trendMus === k ? 'selected' : ''}>${MUS[k]}</option>`)
+        .join('')}</select>` +
+      (pts.length > 1
+        ? chart(pts, v => String(Math.round(v))) +
+          `<p class="sm mute" style="margin:0">Sets per week, by the Sunday it starts. The last point is this week so far.${t ? ` Target ${t[0]}–${t[1]}.` : ''}</p>`
+        : `<p class="sm mute" style="margin:8px 0 0">Log a couple of weeks to see a trend.</p>`)
     );
   }
 
@@ -1520,7 +1582,7 @@
       const mx = Math.max(t[1] * 1.4, n, 1);
       h += `<div class="vol"><span>${MUS[k]}</span><div class="bar"><div class="tg" style="left:${(t[0] / mx) * 100}%;width:${((t[1] - t[0]) / mx) * 100}%"></div><div class="fl ${volCls(n, t)}" style="width:${(n / mx) * 100}%"></div></div><span class="n"><b>${n}</b> / ${t[0]}–${t[1]}</span></div>`;
     }
-    h += `<p class="sm mute" style="margin:6px 0 0">Working sets, Sunday to Saturday, counted to each lift's main muscle. The green band is your target.</p></div>`;
+    h += `<p class="sm mute" style="margin:6px 0 0">Working sets, Sunday to Saturday, counted to each lift's main muscle. The green band is your target.</p>${trendBox('wk', 'sets over recent weeks', setsTrend())}</div>`;
     const mxl = S.settings.mx.filter(id => EX[id]);
     h += `<div class="row" style="justify-content:space-between;align-items:baseline"><h2>Maxes</h2><button class="btn sm ghost" data-act="mxPick">Choose lifts</button></div><div class="maxes">${mxl.map(id => mxT(id, id === BENCH ? 'Bench' : id === SQUAT ? 'Squat' : exName(id))).join('')}</div><p class="sm mute">Estimated 1RM uses the Epley formula: weight × (1 + reps ÷ 30), from your best working set of 12 reps or fewer. Any single you log in a workout counts as a tested max.</p>`;
     const prs = recentPRs(10);
@@ -1535,9 +1597,13 @@
     h +=
       `<h2>Body weight</h2><div class="card"><div class="row" style="align-items:flex-end"><div class="grow"><div style="font:700 40px/1 'Barlow Condensed'">${lat ? fw(lat.w) : '—'}<span class="mute" style="font-size:18px"> ${U()}</span></div><div class="sm mute">${lat ? 'Latest, ' + sdate(lat.d) : 'No entries yet'}${lat && m30 ? ' · ' + (lat.w - m30.w >= 0 ? '+' : '') + fw(lat.w - m30.w) + ' in 30 days' : ''}</div></div></div>` +
       (bl.length > 1
-        ? chart(
-            [...bl].reverse().map(x => ({ x: x.d, y: toU(x.w) })),
-            v => (Math.round(v * 10) / 10).toString()
+        ? trendBox(
+            'bw',
+            'weight trend',
+            chart(
+              [...bl].reverse().map(x => ({ x: x.d, y: toU(x.w) })),
+              v => (Math.round(v * 10) / 10).toString()
+            )
           )
         : '') +
       `<div class="row" style="margin-top:10px"><input id="bwv" inputmode="decimal" placeholder="Weight, ${U()}" style="flex:1"><input id="bwd" type="date" value="${today()}" style="flex:1"><button class="btn pri" data-act="addBw">Add</button></div>` +
@@ -1562,16 +1628,9 @@
           .map(k => `<option value="${esc(k)}" ${k === sel ? 'selected' : ''}>${esc(st.days[k].n)}</option>`)
           .join('');
     const act = st.shifts.filter(s => s >= (st.reset || '') && s <= today()).length;
-    let h = `<h2 style="margin-top:6px">Split days</h2><p class="sm mute">The movements each day starts with, in order. Tap a day to reorder movements or set the default lift.</p><div class="list">${Object.keys(
-      st.days
-    )
-      .filter(k => k !== 'rest')
-      .map(
-        k =>
-          `<button class="li chev" data-act="editDay" data-day="${esc(k)}"><div class="grow"><div class="t1">${esc(st.days[k].n)}</div><div class="t2">${st.days[k].p.map(x => esc(PAT[x]?.n || x)).join(' → ') || 'No movements yet'}</div></div></button>`
-      )
-      .join('')}</div><button class="btn sm" data-act="newDay">+ New day type</button>`;
-    h += `<h2>Split mode</h2><div class="seg">${[
+    /* grouped by purpose: the split, training settings, app settings, then your data */
+    let h = `<div class="grp" style="margin-top:6px">My split</div>`;
+    h += `<h2 class="g1">Split mode</h2><div class="seg">${[
       ['week', 'Weekly schedule'],
       ['rot', 'Rotation']
     ]
@@ -1593,10 +1652,23 @@
     else
       h += `<h2>Weekly split</h2><div class="card">${[0, 1, 2, 3, 4, 5, 6].map(i => `<div class="tw" style="grid-template-columns:110px minmax(0,1fr)"><span>${WDL[i]}</span><select data-in="wk" data-i="${i}">${dayOpts(st.week[i])}</select></div>`).join('')}
  <p class="sm mute" style="margin:8px 0">${act ? `Your split is shifted ${act} day${act > 1 ? 's' : ''} from this template.` : 'Your split matches this template.'}</p>${act ? '<button class="btn sm" data-act="realign">Realign to weekdays</button>' : ''}</div>`;
-    h += `<h2>Theme</h2><div class="card thc"><i data-sw="${esc(st.theme)}"></i><div class="grow"><b>${esc((THEMES.find(x => x[0] === st.theme) || THEMES[0])[1])}</b><div class="sm mute">Current theme</div></div><button class="btn sm" data-act="themeMenu">Adjust theme</button></div>`;
-    h += `<h2>Rest timer</h2><div class="card"><div class="row"><div class="grow"><b>${S.settings.rest.on ? 'On' : 'Off'}</b><div class="sm mute">Starts when you finish a set's reps and tap Next, with a chime when time is up. Keep the app open to hear it.</div></div><button class="btn sm ${S.settings.rest.on ? 'pri' : ''}" data-act="restOn" role="switch" aria-checked="${S.settings.rest.on}">${S.settings.rest.on ? 'Turn off' : 'Turn on'}</button></div>${S.settings.rest.on ? `<label class="f" for="rs">Rest length</label><select id="rs" data-in="restSec">${[45, 60, 90, 120, 150, 180, 240, 300].map(v => `<option value="${v}" ${S.settings.rest.sec === v ? 'selected' : ''}>${Math.floor(v / 60)}:${pad(v % 60)}</option>`).join('')}</select>` : ''}</div>`;
-    h += `<h2>Units</h2><div class="seg">${['lb', 'kg'].map(u => `<button class="${U() === u ? 'on' : ''}" data-act="units" data-u="${u}">${u === 'lb' ? 'Pounds (lb)' : 'Kilograms (kg)'}</button>`).join('')}</div>`;
-    h += `<h2>Weekly set targets</h2><div class="card"><div class="tw sm mute"><span>Muscle</span><span>Min</span><span>Max</span></div>${Object.keys(
+    h += `<h2>Split days</h2><p class="sm mute">The movements each day starts with, in order. Tap a day to reorder movements or set the default lift.</p><div class="list">${Object.keys(
+      st.days
+    )
+      .filter(k => k !== 'rest')
+      .map(
+        k =>
+          `<button class="li chev" data-act="editDay" data-day="${esc(k)}"><div class="grow"><div class="t1">${esc(st.days[k].n)}</div><div class="t2">${st.days[k].p.map(x => esc(PAT[x]?.n || x)).join(' → ') || 'No movements yet'}</div></div></button>`
+      )
+      .join('')}</div><button class="btn sm" data-act="newDay">+ New day type</button>`;
+    h +=
+      `<h2>My exercises</h2>` +
+      (st.custom.length
+        ? `<div class="list">${st.custom.map(c => `<div class="li"><div class="grow"><div class="t1">${esc(c.n)}</div><div class="t2">${esc(PAT[c.pat]?.n || '')}</div></div><button class="btn sm ghost" data-act="delCustom" data-id="${esc(c.id)}">Remove</button></div>`).join('')}</div>`
+        : `<p class="sm mute">Exercises you add while picking a lift show up here.</p>`);
+    h += `<h2>Share my setup</h2><div class="card"><p class="sm">A code with your split mode, schedule, split days, default lifts and your own exercises. No workouts or history. Send it to a friend, or paste one to use their setup.</p><div class="row"><button class="btn sm pri" data-act="shareSetup">Share my code</button><button class="btn sm" data-act="useSetup">Use a code</button></div></div>`;
+    h += `<div class="grp">Training</div>`;
+    h += `<h2 class="g1">Weekly set targets</h2><div class="card"><div class="tw sm mute"><span>Muscle</span><span>Min</span><span>Max</span></div>${Object.keys(
       MUS
     )
       .map(
@@ -1610,13 +1682,14 @@
         ? `<div class="list">${st.tested.map((x, i) => `<div class="li"><div class="grow"><div class="t1">${esc(exName(x.ex))}</div><div class="t2">${fdate(x.d)}</div></div><b>${fwu(x.w)}</b><button class="btn sm ghost" data-act="delMax" data-i="${i}" aria-label="Delete">×</button></div>`).join('')}</div>`
         : '') +
       `<button class="btn sm" data-act="testMax">+ Add a past max</button>`;
-    h +=
-      `<h2>My exercises</h2>` +
-      (st.custom.length
-        ? `<div class="list">${st.custom.map(c => `<div class="li"><div class="grow"><div class="t1">${esc(c.n)}</div><div class="t2">${esc(PAT[c.pat]?.n || '')}</div></div><button class="btn sm ghost" data-act="delCustom" data-id="${esc(c.id)}">Remove</button></div>`).join('')}</div>`
-        : `<p class="sm mute">Exercises you add while picking a lift show up here.</p>`);
-    h += `<h2>Export</h2><div class="card"><p class="sm">One Excel file with every set, your workouts, personal bests per lift, weekly sets per muscle, body weight and cardio.</p><button class="btn pri sm" data-act="xlsx">Export to Excel</button></div>`;
-    h += `<h2>Backup</h2><div class="card"><p class="sm">Your log is saved on this phone. Download a backup now and then and keep it in Files or iCloud Drive. </p><div class="row"><button class="btn sm" data-act="dlBk">Download backup</button><button class="btn sm" data-act="copyBk">Copy backup</button><button class="btn sm" data-act="restoreBk">Restore</button></div></div><p class="sm mute" style="text-align:center;margin:18px 0">Ironclad version ${VER}<br><span style="font-size:12px">Body map art from react-native-body-highlighter (MIT)</span><br><button class="btn sm ghost" data-act="patchNotes" style="font-size:12px;min-height:28px;margin-top:6px;padding:2px 8px">See patch notes</button></p>`;
+    h += `<h2>Rest timer</h2><div class="card"><div class="row"><div class="grow"><b>${S.settings.rest.on ? 'On' : 'Off'}</b><div class="sm mute">Starts when you finish a set's reps and tap Next, with a chime when time is up. Keep the app open to hear it.</div></div><button class="btn sm ${S.settings.rest.on ? 'pri' : ''}" data-act="restOn" role="switch" aria-checked="${S.settings.rest.on}">${S.settings.rest.on ? 'Turn off' : 'Turn on'}</button></div>${S.settings.rest.on ? `<label class="f" for="rs">Rest length</label><select id="rs" data-in="restSec">${[45, 60, 90, 120, 150, 180, 240, 300].map(v => `<option value="${v}" ${S.settings.rest.sec === v ? 'selected' : ''}>${Math.floor(v / 60)}:${pad(v % 60)}</option>`).join('')}</select>` : ''}</div>`;
+    h += `<div class="grp">App</div>`;
+    h += `<h2 class="g1">Units</h2><div class="seg">${['lb', 'kg'].map(u => `<button class="${U() === u ? 'on' : ''}" data-act="units" data-u="${u}">${u === 'lb' ? 'Pounds (lb)' : 'Kilograms (kg)'}</button>`).join('')}</div>`;
+    h += `<h2>Theme</h2><div class="card thc"><i data-sw="${esc(st.theme)}"></i><div class="grow"><b>${esc((THEMES.find(x => x[0] === st.theme) || THEMES[0])[1])}</b><div class="sm mute">Current theme</div></div><button class="btn sm" data-act="themeMenu">Adjust theme</button></div>`;
+    h += `<div class="grp">Your data</div>`;
+    h += `<h2 class="g1">Backup</h2><div class="card"><p class="sm">Your log is saved on this phone. Save a backup now and then and keep it in Files or iCloud Drive. Ironclad reminds you on the 1st of Jan, Mar, May, Jul, Sep and Nov.</p><p class="sm mute">${st.bkAt ? 'Last backup ' + fdate(st.bkAt) + '. ' : ''}Next reminder ${fdate(bkNext(today()))}.</p><div class="row"><button class="btn sm pri" data-act="dlBk">Save backup</button><button class="btn sm" data-act="copyBk">Copy backup</button><button class="btn sm" data-act="restoreBk">Restore</button></div></div>`;
+    h += `<h2>Export</h2><div class="card"><p class="sm">One Excel file with every set, your workouts, personal bests per lift, weekly sets per muscle, body weight and cardio.</p><button class="btn sm" data-act="xlsx">Export to Excel</button></div>`;
+    h += `<p class="sm mute" style="text-align:center;margin:18px 0">Ironclad version ${VER}<br><span style="font-size:12px">Body map art from react-native-body-highlighter (MIT)</span><br><button class="btn sm ghost" data-act="patchNotes" style="font-size:12px;min-height:28px;margin-top:6px;padding:2px 8px">See patch notes</button></p>`;
     return h;
   }
   let dayDraft = null;
@@ -2067,25 +2140,132 @@
     const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }),
       fn = 'Ironclad-' + today() + '.xlsx',
       type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-    const file = new File([buf], fn, { type });
+    const r = await saveFile(new File([buf], fn, { type }), 'Ironclad export');
+    if (r === 'download') toast('Spreadsheet saved');
+  }
+  /* opens the share sheet (Save to Files, AirDrop, …) where the phone has one, otherwise downloads.
+     Returns 'share', 'download', or '' when the person cancelled. */
+  async function saveFile(file, title) {
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try {
-        await navigator.share({ files: [file], title: 'Ironclad export' });
-        return;
+        await navigator.share({ files: [file], title });
+        return 'share';
       } catch (e) {
-        if (e && e.name === 'AbortError') return;
+        if (e && e.name === 'AbortError') return '';
       }
     }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(file);
-    a.download = fn;
+    a.download = file.name;
     document.body.appendChild(a);
     a.click();
     setTimeout(() => {
       URL.revokeObjectURL(a.href);
       a.remove();
     }, 2000);
-    toast('Spreadsheet saved');
+    return 'download';
+  }
+
+  /* ---------- backup reminder ---------- */
+  /* pops up the first time the app is opened on or after the 1st of an odd month */
+  function bkCheck() {
+    const st = S.settings,
+      c = bkCycle(today());
+    if (st.bkLast >= c || S.active || $('#sheetWrap').classList.contains('on')) return;
+    st.bkLast = c;
+    saveSettings();
+    if (!S.workouts.length && !S.cardio.length && !S.bw.list.length) return; /* nothing to back up yet */
+    sheet(
+      shd('Backup time') +
+        `<p>It's the start of ${['January', 'March', 'May', 'July', 'September', 'November'][pd(c).getMonth() / 2]}, time to save a copy of your log. Keep it in Files or iCloud Drive so it's safe if anything happens to this phone.</p>${st.bkAt ? `<p class="sm mute">Last backup ${fdate(st.bkAt)}.</p>` : ''}<button class="btn pri full" data-act="dlBk">Save backup</button><div class="grid2" style="margin-top:8px"><button class="btn" data-act="copyBk">Copy backup</button><button class="btn" data-act="close">Not now</button></div>`
+    );
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) bkCheck();
+  });
+
+  /* ---------- share my setup ---------- */
+  /* a code with the split (mode, weekly schedule or rotation, days with their movements and default lifts)
+     and custom exercises; never any history. Deflate-compressed where the phone supports it. */
+  const SC = /IRONCLAD-1(z?)-([A-Za-z0-9_-]+)/;
+  const b64u = bytes => {
+    let t = '';
+    for (let i = 0; i < bytes.length; i += 8192) t += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  const unb64u = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  const pipe = async (bytes, stream) =>
+    new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+  async function packSetup() {
+    const st = S.settings,
+      bytes = new TextEncoder().encode(
+        JSON.stringify({ mode: st.mode, week: st.week, rot: st.rot, days: st.days, custom: st.custom })
+      );
+    if (window.CompressionStream) {
+      try {
+        return 'IRONCLAD-1z-' + b64u(await pipe(bytes, new CompressionStream('deflate')));
+      } catch (e) {}
+    }
+    return 'IRONCLAD-1-' + b64u(bytes);
+  }
+  async function unpackSetup(text) {
+    const m = SC.exec(text || '');
+    if (!m) throw new Error('no code');
+    let bytes = unb64u(m[2]);
+    if (m[1]) {
+      if (!window.DecompressionStream) throw new Error('old phone');
+      bytes = await pipe(bytes, new DecompressionStream('deflate'));
+    }
+    const o = JSON.parse(new TextDecoder().decode(bytes));
+    if (!isObj(o) || !isObj(o.days)) throw new Error('bad code');
+    return o;
+  }
+  /* applies a shared setup: split replaced, their exercises added to yours, history untouched */
+  function applySetup(o) {
+    const old = clone(S.settings),
+      st = clone(S.settings);
+    for (const c of arr(o.custom))
+      if (
+        isObj(c) &&
+        typeof c.id === 'string' &&
+        typeof c.n === 'string' &&
+        PAT[c.pat] &&
+        !st.custom.some(x => x.id === c.id)
+      )
+        st.custom.push(
+          Object.assign({ id: c.id.slice(0, 80), n: c.n.slice(0, 80), pat: c.pat }, c.bw ? { bw: 1 } : {})
+        );
+    const known = new Set([...Object.keys(EXB), ...st.custom.map(c => c.id)]),
+      days = {};
+    for (const k in o.days) {
+      const d = o.days[k];
+      if (!isObj(d) || !k) continue;
+      const pairs = arr(d.p)
+        .map((p, i) => [p, arr(d.x)[i]])
+        .filter(([p]) => typeof p === 'string' && PAT[p]);
+      days[k.slice(0, 40)] = {
+        n: String(d.n || k).slice(0, 40),
+        p: pairs.map(x => x[0]),
+        x: pairs.map(x => (typeof x[1] === 'string' && known.has(x[1]) ? x[1] : ''))
+      };
+    }
+    if (!Object.keys(days).some(k => k !== 'rest')) throw new Error('no days');
+    st.days = days;
+    if (!days.rest) days.rest = { n: 'Rest', p: [], x: [] };
+    st.week = (arr(o.week).length === 7 ? o.week : st.week).map(k => (days[k] ? k : 'rest'));
+    st.mode = o.mode === 'rot' ? 'rot' : 'week';
+    st.rot = arr(o.rot).filter(k => typeof k === 'string' && days[k] && k !== 'rest');
+    S.settings = fillSettings(st);
+    saveSettings();
+    buildEx();
+    closeSheet();
+    render();
+    toast('Setup applied', () => {
+      S.settings = old;
+      saveSettings();
+      buildEx();
+      render();
+    });
   }
 
   /* ---------- actions ---------- */
@@ -2621,17 +2801,14 @@
         render();
       });
     },
-    dlBk: () => {
-      const t = backupText();
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([t], { type: 'application/json' }));
-      a.download = 'ironclad-backup-' + today() + '.json';
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        URL.revokeObjectURL(a.href);
-        a.remove();
-      }, 1000);
+    dlBk: async () => {
+      const f = new File([backupText()], 'ironclad-backup-' + today() + '.json', { type: 'application/json' });
+      if (!(await saveFile(f, 'Ironclad backup'))) return;
+      S.settings.bkAt = today();
+      saveSettings();
+      closeSheet();
+      render();
+      toast('Backup saved');
     },
     saveDay: b => {
       const d = dayDraft;
@@ -2661,12 +2838,77 @@
       const t = backupText();
       try {
         await navigator.clipboard.writeText(t);
+        S.settings.bkAt = today();
+        saveSettings();
+        closeSheet();
+        render();
         toast('Backup copied. Paste it into a note to keep it.');
       } catch (e) {
         sheet(
           shd('Backup') +
             `<p class="sm mute">Copy all of this text and keep it somewhere safe.</p><textarea readonly style="min-height:240px">${esc(t)}</textarea>`
         );
+      }
+    },
+    trend: b => {
+      const k = b.dataset.k,
+        box = b.nextElementSibling,
+        open = box.hidden;
+      box.hidden = !open;
+      if (open) openT.add(k);
+      else openT.delete(k);
+      b.textContent = (open ? 'Hide ' : 'Show ') + b.dataset.l;
+      b.setAttribute('aria-expanded', open);
+      if (open) drawCharts();
+    },
+    shareSetup: async () => {
+      const code = await packSetup();
+      sheet(
+        shd('Share my setup') +
+          `<p class="sm">Your split mode, schedule, split days, default lifts and ${S.settings.custom.length} of your own exercise${S.settings.custom.length === 1 ? '' : 's'}. No workouts or history.</p><textarea id="scode" readonly style="min-height:120px;font-size:13px;word-break:break-all">${esc(code)}</textarea><div class="grid2" style="margin-top:8px">${navigator.share ? '<button class="btn pri" data-act="sendSetup">Share</button>' : ''}<button class="btn" data-act="copySetup">Copy code</button></div>`
+      );
+    },
+    sendSetup: async () => {
+      const code = $('#scode').value;
+      try {
+        await navigator.share({
+          text:
+            'My Ironclad setup. In Ironclad, go to Setup, then Share my setup, tap Use a code and paste this message:\n\n' +
+            code
+        });
+      } catch (e) {}
+    },
+    copySetup: async () => {
+      const el = $('#scode');
+      try {
+        await navigator.clipboard.writeText(el.value);
+        toast('Setup code copied');
+      } catch (e) {
+        el.select();
+        toast('Select all and copy the code');
+      }
+    },
+    useSetup: () =>
+      sheet(
+        shd('Use a setup code') +
+          `<p class="sm">Paste a setup code (or the whole message it came in). It replaces your split mode, schedule, split days and default lifts. Their own exercises are added to yours. Your workouts and history stay as they are, and you can undo right after.</p><textarea id="scin" placeholder="Paste the code here" style="min-height:120px"></textarea><button class="btn pri full" data-act="doSetup" style="margin-top:10px">Use this setup</button>`
+      ),
+    doSetup: async () => {
+      let o;
+      try {
+        o = await unpackSetup($('#scin').value);
+      } catch (e) {
+        toast(
+          e && e.message === 'old phone'
+            ? 'This phone can’t open that code. Update iOS and try again.'
+            : 'That doesn’t look like an Ironclad setup code'
+        );
+        return;
+      }
+      try {
+        applySetup(o);
+      } catch (e) {
+        toast('That setup code has no split days in it');
       }
     },
     restoreBk: () =>
@@ -2681,7 +2923,10 @@
         if (!isObj(j) || !j.ironclad) throw 0;
         delete j.active;
         cleanData(j); /* check everything before changing anything */
+        const bk = [S.settings.bkLast, S.settings.bkAt];
         S.settings = fillSettings(j.settings);
+        S.settings.bkLast = bk[0] > S.settings.bkLast ? bk[0] : S.settings.bkLast;
+        S.settings.bkAt = bk[1] > S.settings.bkAt ? bk[1] : S.settings.bkAt;
         saveSettings();
         const have = new Set(S.workouts.map(w => w.id));
         for (const w of j.workouts)
@@ -2756,6 +3001,9 @@
       S.settings.week[+t.dataset.i] = t.value;
       saveSettings();
       render();
+    } else if (k === 'tmus') {
+      trendMus = t.value;
+      render();
     } else if (k === 'restSec') {
       S.settings.rest.sec = +t.value;
       saveSettings();
@@ -2785,6 +3033,7 @@
   $('#top .ver').textContent = 'v' + VER;
   applySkin();
   render();
+  bkCheck();
   if (loadProblem)
     toast('Part of your saved log couldn’t be read. If anything is missing, restore your latest backup in Setup.');
   try {
