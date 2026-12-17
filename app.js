@@ -307,6 +307,8 @@
       'forearm'
     ]);
   const regionOf = p => (LOWER.has(p) ? 'lower' : UPPER.has(p) ? 'upper' : 'core');
+  /* dips (any lift with "dip" in its name) count toward triceps, whatever pattern they sit in */
+  const isDip = n => /\bdips?\b/i.test(n);
   const PAT = {},
     EXB = {};
   for (const [id, n, mu, mine, more, mu2] of PATS) {
@@ -316,7 +318,7 @@
         if (bw) x = x.slice(0, -1);
         const [nm, old] = x.split('=');
         const eid = old || slug(nm);
-        if (!EXB[eid]) EXB[eid] = { id: eid, n: nm, pat: id, mu, mu2, bw };
+        if (!EXB[eid]) EXB[eid] = { id: eid, n: nm, pat: id, mu: isDip(nm) ? 'triceps' : mu, mu2, bw };
         return eid;
       });
     PAT[id] = { id, n, mu, l: ids(mine), more: ids(more) };
@@ -403,6 +405,16 @@
   /* patch notes, newest first: [version, date, changes] */
   const PATCH = [
     [
+      '1.2',
+      'Dec 17, 2026',
+      [
+        'Dips (Dips, Dip Machine, Assisted Dip, and your own lifts with "dip" in the name) count toward triceps.',
+        'A saved workout shows one panel per lift: its PR first when it hit one, then all its sets. No more lifts listed twice.',
+        'The move-up flag shows only at the next session of that lift after you flag it, then goes away. Editing an old workout no longer brings it back.',
+        'Your workout in progress is kept through an app refresh or update.'
+      ]
+    ],
+    [
       '1.1',
       'Dec 16, 2026',
       [
@@ -487,7 +499,7 @@
   ];
   const BENCH = 'barbell-bench-press',
     SQUAT = 'barbell-back-squat',
-    VER = '1.1'; /* also shown in the header (set below) and in sw.js's cache name */
+    VER = '1.2'; /* also shown in the header (set below) and in sw.js's cache name */
 
   /* ---------- state ---------- */
   /* Everything is saved as JSON under one localStorage key:
@@ -620,7 +632,7 @@
         id: c.id,
         n: c.n,
         pat: c.pat,
-        mu: PAT[c.pat]?.mu || 'chest',
+        mu: isDip(c.n) ? 'triceps' : PAT[c.pat]?.mu || 'chest',
         mu2: PAT[c.pat]?.mu2,
         bw: !!c.bw,
         custom: 1
@@ -1254,11 +1266,11 @@
       pb = priorBest(tk(e.id, !!e.uni), A),
       pj = prSet(e, pb),
       note = S.settings.notes[e.id],
-      fl = S.settings.up[e.id],
+      fl = flagOn(e.id, A),
       uni = !!e.uni,
       u = uni ? ' u' : '';
     let h = `<div class="ex dr" data-i="${i}"><div class="exh">${GRIP('ex')}<div class="grow"><div class="exn">${esc(ex.n)}</div><div class="sm mute">${esc(PAT[ex.pat]?.n || '')} · ${MUS[ex.mu] || ''}${uni ? ' · Unilateral' : ''}</div></div><div class="row" style="flex-wrap:nowrap;gap:6px"><button class="anv ${e.up ? 'on' : ''}" data-act="upT" data-i="${i}" aria-pressed="${!!e.up}" aria-label="Move up in weight next time" title="Move up in weight next time">${ANV}</button><button class="btn sm" data-act="swapEx" data-i="${i}">Change</button><button class="btn sm ghost" data-act="exMenu" data-i="${i}" aria-label="Exercise options">•••</button></div></div>`;
-    if (fl && fl !== A.id)
+    if (fl)
       h += `<div class="upf">${ANV}<div><b>Move up in weight</b><br><span>You flagged this last session.</span></div></div>`;
     if (e.up) h += `<p class="sm red" style="margin:6px 0 0">Flagged: you'll be told to move up next time.</p>`;
     h += ls
@@ -1427,6 +1439,17 @@
     delete w.edit;
     return w;
   }
+  /* "move up" flag: shows only in the first session of that lift after the workout that flagged it. It is worked
+     out from history, so a later session of the lift (or an edit of an old workout) can never leave it stuck on. */
+  const wKey = w => (w.date || '') + '|' + String(w.ts || 0).padStart(15, '0');
+  function flagOn(id, A) {
+    const f = S.settings.up[id];
+    if (!f || A.edit || f === A.id) return false;
+    const fw = S.workouts.find(w => w.id === f);
+    if (!fw) return false;
+    const k = wKey(fw);
+    return !S.workouts.some(w => w.id !== f && w.id !== A.id && wKey(w) > k && w.ex.some(x => x.id === id));
+  }
   function finish() {
     const A = S.active,
       w = cleanW(A);
@@ -1446,8 +1469,11 @@
     {
       const up = S.settings.up;
       for (const e of w.ex) {
-        if (e.up) up[e.id] = w.id;
-        else if (up[e.id] === w.id || (!A.edit && up[e.id])) delete up[e.id];
+        if (e.up) {
+          /* re-saving an old flagged workout must not replace a newer flag */
+          const cur = up[e.id] && S.workouts.find(o => o.id === up[e.id]);
+          if (!cur || cur.id === w.id || wKey(cur) <= wKey({ ...w, ts: w.ts || Date.now() })) up[e.id] = w.id;
+        } else if (up[e.id] === w.id || (!A.edit && up[e.id])) delete up[e.id];
       }
       saveSettings();
     }
@@ -1553,14 +1579,21 @@
   function openW(id) {
     const w = S.workouts.find(x => x.id === id);
     if (!w) return;
-    const prs = prsOf(w);
+    const prs = prsOf(w),
+      left = [...prs];
     sheet(
       shd(esc(w.name)) +
         `<p class="mute" style="margin:0">${fdate(w.date)}${w.free ? ' · Freestyle' : ''}</p><div class="stats"><div class="stat"><b>${wSets(w)}</b><span>working sets</span></div><div class="stat"><b>${fint(toU(wVol(w)))}</b><span>volume, ${U()}</span></div><div class="stat"><b>${prs.length}</b><span>PRs</span></div></div>` +
-        (prs.length ? `<div class="list">${prs.map(prRow).join('')}</div>` : '') +
-        `<div class="list">${w.ex.map(e => `<button class="li" data-act="openEx" data-ex="${esc(e.id)}" data-u="${isUniE(e) ? 1 : 0}"><div class="grow"><div class="t1">${esc(exName(e.id))}</div><div class="t2">${e.sets.map(s => fs(e.id, s)).join(', ')}</div></div></button>`).join('')}</div>
+        `<div class="list">${w.ex.map(e => liftRow(e, left)).join('')}</div>
  <div class="grid2"><button class="btn" data-act="delW" data-id="${esc(id)}">Delete</button><button class="btn" data-act="editW" data-id="${esc(id)}">Edit</button></div>`
     );
+  }
+  /* one panel per lift in a saved workout: name, then its PR (if it hit one), then every set */
+  function liftRow(e, prs) {
+    const u = isUniE(e),
+      i = prs.findIndex(p => p.ex === e.id && !!p.u === u),
+      p = i >= 0 ? prs.splice(i, 1)[0] : null;
+    return `<button class="li" data-act="openEx" data-ex="${esc(e.id)}" data-u="${u ? 1 : 0}"><div class="grow"><div class="t1">${esc(exName(e.id))}${u ? ' <span class="sm mute">· unilateral</span>' : ''}</div>${p ? `<div class="t2 prl"><span class="pr">PR</span> ${p.k}: ${esc(p.t)}</div>` : ''}<div class="t2">${e.sets.map(s => fs(e.id, s)).join(', ')}</div></div></button>`;
   }
   /* the mode a lift was last logged in (or will start in, if never logged) */
   const mainU = id => {
