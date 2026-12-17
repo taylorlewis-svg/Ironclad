@@ -133,7 +133,7 @@
       'dip',
       'Finisher',
       'chest',
-      ['Dips*', 'Dip Machine=machine-dip', 'Push-ups*', 'Decline Push-ups*'],
+      ['Dips*', 'Dip Machine=machine-dip', 'Push-ups*', 'Decline Push-ups*', 'Dumbbell Fly'],
       ['Assisted Dip']
     ],
     [
@@ -160,7 +160,7 @@
     ],
     [
       'row',
-      'Upper back row',
+      'Mid back row',
       'back',
       [
         'Barbell Row',
@@ -253,14 +253,14 @@
     ],
     [
       'quadacc',
-      'Quad isolation',
+      'Quad accessory',
       'quads',
       ['Leg Extension', 'Lunges=walking-lunge', 'Goblet Squat'],
       ['Bulgarian Split Squat', 'Step-up']
     ],
     [
       'hamacc',
-      'Hamstring isolation',
+      'Hamstring accessory',
       'hamstrings',
       ['Seated Leg Curl', 'Lying Leg Curl=prone-leg-curl', 'Standing Leg Curl'],
       ['Nordic Curl']
@@ -361,20 +361,23 @@
     ]),
     rest: { n: 'Rest', p: [], x: [] }
   };
+  /* listed in rows of two for the theme sheet: light themes on the left, dark on the right */
   const THEMES = [
     ['auto', 'Auto (match phone)'],
     ['graphite', 'Graphite & Red'],
     ['chalk', 'Chalk (light)'],
     ['steel', 'Steel Blue'],
-    ['forest', 'Forest & Brass'],
-    ['amethyst', 'Amethyst'],
-    ['black', 'Blackout'],
     ['ember', 'Ember (light)'],
+    ['amethyst', 'Amethyst'],
     ['blush', 'Blush & Lavender'],
-    ['sage', 'Sage & Apricot']
+    ['forest', 'Forest & Brass'],
+    ['sage', 'Sage & Apricot'],
+    ['black', 'Blackout']
   ];
   const ANV =
     '<svg viewBox="90 268 392 182" aria-hidden="true"><path fill="currentColor" d="M96 300H380Q440 302 476 276Q462 322 400 336L380 344Q362 348 354 362L344 392Q352 404 388 412L394 446H148L154 412Q190 404 198 392L188 362Q180 348 162 344L96 340Z"/></svg>';
+  const GRIP = (dl, day) =>
+    `<span class="grip" data-dl="${dl}"${day ? ` data-day="${esc(day)}"` : ''} role="img" aria-label="Hold, then drag to reorder" title="Hold, then drag to reorder"><svg viewBox="0 0 12 20" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="4" r="1.6"/><circle cx="9" cy="4" r="1.6"/><circle cx="3" cy="10" r="1.6"/><circle cx="9" cy="10" r="1.6"/><circle cx="3" cy="16" r="1.6"/><circle cx="9" cy="16" r="1.6"/></g></svg></span>`;
   const WEEK0 = ['push', 'pull', 'legs', 'rest', 'upper', 'lower', 'rest'];
   const CARDIO = [
     ['run', 'Run', 1],
@@ -399,6 +402,19 @@
   for (const [id, n, d] of CARDIO) CA[id] = { n, d };
   /* patch notes, newest first: [version, date, changes] */
   const PATCH = [
+    [
+      '1.1',
+      'Dec 16, 2026',
+      [
+        'Unilateral and both-sides sets are tracked separately: gray hints, PRs, estimated 1RM and trend lines follow the mode you log in. It is still one lift in the picker, and weekly sets and volume count both.',
+        'Lifts that start out unilateral: two-dumbbell lifts (not single-dumbbell ones like overhead extensions or goblet squats), anything Cuffed, and cable lateral raises. Your own toggle in ••• still wins.',
+        'A workout counts at most one PR per lift, however many sets beat your old best.',
+        'A small PR badge and note pop up the first time a lift beats your best mid-workout.',
+        'Drag to reorder is back: hold the grip next to a lift for half a second, then drag. Move up and Move down stay in •••.',
+        'Theme sheet: light themes on the left, dark on the right, and the Adjust theme button sits under the current theme.',
+        'Upper back row is now Mid back row, and the quad and hamstring patterns are Quad accessory and Hamstring accessory. Dumbbell Fly is also in Finisher.'
+      ]
+    ],
     [
       '1.0',
       'Dec 15, 2026',
@@ -471,7 +487,7 @@
   ];
   const BENCH = 'barbell-bench-press',
     SQUAT = 'barbell-back-squat',
-    VER = '1.0'; /* also shown in the header (set below) and in sw.js's cache name */
+    VER = '1.1'; /* also shown in the header (set below) and in sw.js's cache name */
 
   /* ---------- state ---------- */
   /* Everything is saved as JSON under one localStorage key:
@@ -612,6 +628,22 @@
   }
   buildEx();
   const exName = id => EX[id]?.n || id;
+  /* lifts that start out unilateral: two-dumbbell lifts (not single-dumbbell ones like overhead extensions or
+     goblet squats), anything labeled Cuffed, and cable lateral raises. Your own toggle in a workout wins. */
+  const UNI0 = new Set(['cross-body-hammer-curl', 'cable-lateral-raise']);
+  const defUni = id => {
+    const n = exName(id);
+    return UNI0.has(id) || /cuffed/i.test(n) || (/dumbbell/i.test(n) && !/overhead extension|goblet|single/i.test(n));
+  };
+  const uniPref = id => !!id && (id in S.settings.uni ? !!S.settings.uni[id] : defUni(id));
+  /* Unilateral and both-sides sets of a lift are tracked apart (hints, PRs, 1RM, trends), under one lift listing.
+     Track key: the lift id for both sides, id + '|u' for unilateral. A logged entry is unilateral if it was
+     logged that way or any set has left reps. */
+  const isUniE = e => !!e.uni || arr(e.sets).some(x => x.l != null);
+  const tk = (id, u) => (u ? id + '|u' : id);
+  const tkE = e => tk(e.id, isUniE(e));
+  const tkId = k => k.replace(/\|u$/, '');
+  const tkUni = k => k.endsWith('|u');
   const U = () => S.settings.units;
   const toU = lb => (U() === 'kg' ? lb / LB : lb);
   const fromU = v => (U() === 'kg' ? v * LB : v);
@@ -693,18 +725,24 @@
       [...S.workouts].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0)))
     );
   const sortW = () => sortedW().slice();
-  /* lift id -> [{w, sets}] newest first, using the first entry of that lift in each workout */
+  /* track key -> [{w, sets}] newest first, using the first entry of that track in each workout.
+     '*' + lift id holds every session of the lift in either mode. */
   const byEx = () =>
     cached('byEx', () => {
       const m = {};
+      const add = (k, w, e) => {
+        const l = (m[k] = m[k] || []);
+        if (!l.length || l[l.length - 1].w !== w) l.push({ w, sets: e.sets });
+      };
       for (const w of sortedW())
         for (const e of w.ex) {
-          const l = (m[e.id] = m[e.id] || []);
-          if (!l.length || l[l.length - 1].w !== w) l.push({ w, sets: e.sets });
+          add(tkE(e), w, e);
+          add('*' + e.id, w, e);
         }
       return m;
     });
-  const hist = (exId, excl) => (byEx()[exId] || []).filter(h => h.w.id !== excl);
+  const hist = (k, excl) => (byEx()[k] || []).filter(h => h.w.id !== excl);
+  const histAll = (id, excl) => hist('*' + id, excl);
   function bestOf(sets, id, d) {
     let mw = 0,
       me = 0,
@@ -729,15 +767,15 @@
   function before(o, w) {
     return o.id !== w.id && (o.date < w.date || (o.date === w.date && (o.ts || 0) < (w.ts || Infinity)));
   }
-  function priorBest(exId, w) {
+  function priorBest(k, w) {
     let mw = 0,
       me = 0,
       mr = 0,
       n = 0;
-    for (const h of byEx()[exId] || []) {
+    for (const h of byEx()[k] || []) {
       if (!before(h.w, w)) continue;
       n++;
-      const b = h.best || (h.best = bestOf(h.sets, exId, h.w.date));
+      const b = h.best || (h.best = bestOf(h.sets, tkId(k), h.w.date));
       mw = Math.max(mw, b.mw);
       me = Math.max(me, b.me);
       mr = Math.max(mr, b.mr);
@@ -746,20 +784,28 @@
   }
   const prW = (id, s, L) =>
     isBW(id) ? fws(id, s.w) + ' × ' + fr(s) + ' (' + fwu(L) + ' total)' : fwu(L) + ' × ' + fr(s);
+  /* PRs in one workout: at most one per lift (per mode), however many sets beat your old best */
   function prsOf(w) {
-    const out = [];
+    const out = [],
+      seen = new Set();
     for (const e of w.ex) {
-      const p = priorBest(e.id, w);
+      const k = tkE(e);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const p = priorBest(k, w);
       if (!p.n) continue;
-      const b = bestOf(e.sets, e.id, w.date);
-      if (b.mw > p.mw) out.push({ ex: e.id, k: 'Heaviest', t: prW(e.id, b.ws, b.mw) });
-      if (b.me > p.me + 0.05)
+      const sets = w.ex.filter(x => x.id === e.id && tkE(x) === k).flatMap(x => x.sets),
+        b = bestOf(sets, e.id, w.date),
+        e1t = () => fwu(Math.round(b.me * 10) / 10) + ' (from ' + fws(e.id, b.es.w) + ' × ' + fr(b.es) + ')';
+      if (b.mw > p.mw)
         out.push({
           ex: e.id,
-          k: 'Est. 1RM',
-          t: fwu(Math.round(b.me * 10) / 10) + ' (from ' + fws(e.id, b.es.w) + ' × ' + fr(b.es) + ')'
+          u: tkUni(k),
+          k: 'Heaviest',
+          t: prW(e.id, b.ws, b.mw) + (b.me > p.me + 0.05 && b.es !== b.ws ? ' · Est. 1RM ' + fwu(Math.round(b.me)) : '')
         });
-      if (!b.mw && b.mr > p.mr) out.push({ ex: e.id, k: 'Reps', t: b.mr + ' reps' });
+      else if (b.me > p.me + 0.05) out.push({ ex: e.id, u: tkUni(k), k: 'Est. 1RM', t: e1t() });
+      else if (!b.mw && b.mr > p.mr) out.push({ ex: e.id, u: tkUni(k), k: 'Reps', t: b.mr + ' reps' });
     }
     return out;
   }
@@ -769,14 +815,16 @@
       ev = [];
     for (const w of ws) {
       for (const e of w.ex) {
-        const b = bestOf(e.sets, e.id, w.date),
-          p = best[e.id];
+        const k = tkE(e),
+          u = tkUni(k),
+          b = bestOf(e.sets, e.id, w.date),
+          p = best[k];
         if (p) {
-          if (b.mw > p.mw) ev.push({ d: w.date, ex: e.id, k: 'Heaviest', t: prW(e.id, b.ws, b.mw) });
-          else if (b.me > p.me + 0.05) ev.push({ d: w.date, ex: e.id, k: 'Est. 1RM', t: fwu(Math.round(b.me)) });
-          else if (!b.mw && b.mr > p.mr) ev.push({ d: w.date, ex: e.id, k: 'Reps', t: b.mr + ' reps' });
+          if (b.mw > p.mw) ev.push({ d: w.date, ex: e.id, u, k: 'Heaviest', t: prW(e.id, b.ws, b.mw) });
+          else if (b.me > p.me + 0.05) ev.push({ d: w.date, ex: e.id, u, k: 'Est. 1RM', t: fwu(Math.round(b.me)) });
+          else if (!b.mw && b.mr > p.mr) ev.push({ d: w.date, ex: e.id, u, k: 'Reps', t: b.mr + ' reps' });
         }
-        best[e.id] = { mw: Math.max(p?.mw || 0, b.mw), me: Math.max(p?.me || 0, b.me), mr: Math.max(p?.mr || 0, b.mr) };
+        best[k] = { mw: Math.max(p?.mw || 0, b.mw), me: Math.max(p?.me || 0, b.me), mr: Math.max(p?.mr || 0, b.mr) };
       }
     }
     return ev.reverse().slice(0, n);
@@ -822,12 +870,13 @@
   }
   const statusFor = d => (S.settings.shifts.includes(d) ? 'shifted' : S.settings.skips.includes(d) ? 'skipped' : null);
   const dayName = id => S.settings.days[id]?.n || 'Freestyle';
-  function maxInfo(exId) {
+  function maxInfo(k) {
+    const exId = tkId(k);
     let e = 0,
       ed = '',
       t = 0,
       td = '';
-    for (const { w, sets } of hist(exId)) {
+    for (const { w, sets } of hist(k)) {
       for (const s of work(sets)) {
         const L = ld(exId, s, w.date),
           v = e1(L, rr(s));
@@ -841,11 +890,12 @@
         }
       }
     }
-    for (const x of S.settings.tested)
-      if (x.ex === exId && x.w > t) {
-        t = x.w;
-        td = x.d;
-      }
+    if (!tkUni(k))
+      for (const x of S.settings.tested)
+        if (x.ex === exId && x.w > t) {
+          t = x.w;
+          td = x.d;
+        }
     return { e, ed, t, td };
   }
 
@@ -1119,7 +1169,7 @@
     return h;
   }
   const prRow = p =>
-    `<button class="li" data-act="openEx" data-ex="${esc(p.ex)}"><div class="grow"><div class="t1">${esc(exName(p.ex))}</div><div class="t2">${p.k}: ${esc(p.t)}</div></div><div class="r t2">${p.d ? sdate(p.d) : ''}</div></button>`;
+    `<button class="li" data-act="openEx" data-ex="${esc(p.ex)}" data-u="${p.u ? 1 : 0}"><div class="grow"><div class="t1">${esc(exName(p.ex))}${p.u ? ' <span class="sm mute">· unilateral</span>' : ''}</div><div class="t2">${p.k}: ${esc(p.t)}</div></div><div class="r t2">${p.d ? sdate(p.d) : ''}</div></button>`;
   const wRow = w => {
     const n = prsOf(w).length;
     return `<button class="li chev" data-act="openW" data-id="${esc(w.id)}"><div class="grow"><div class="t1">${esc(w.name)}${n ? `<span class="pr">${n} PR</span>` : ''}</div><div class="t2">${fdate(w.date)} · ${w.ex.length} lift${w.ex.length === 1 ? '' : 's'} · ${wSets(w)} sets · ${fint(toU(wVol(w)))} ${U()}</div></div></button>`;
@@ -1156,7 +1206,25 @@
     h += `<div class="grid2"><button class="btn" data-act="discard">${A.edit ? 'Cancel edit' : 'Discard'}</button><button class="btn pri" data-act="finish">${A.edit ? 'Save changes' : 'Finish workout'}</button></div>`;
     return h;
   }
-  const lastSess = id => hist(id, S.active.id).find(h => h.w.date <= S.active.date);
+  /* last session of this lift in the same mode (unilateral or both sides) */
+  const lastSess = (e, other) =>
+    hist(tk(e.id, other ? !e.uni : !!e.uni), S.active.id).find(h => h.w.date <= S.active.date);
+  /* the one set that shows the PR badge: the best working set that beats your old best for this lift and mode */
+  function prSet(e, pb) {
+    if (!pb.n) return -1;
+    let bi = -1,
+      bv = 0;
+    e.sets.forEach((s, j) => {
+      if (s.wu || !(rr(s) > 0)) return;
+      const L = ld(e.id, s, S.active.date),
+        v = e1(L, rr(s));
+      if ((L > pb.mw || v > pb.me + 0.05) && (v || L) > bv) {
+        bv = v || L;
+        bi = j;
+      }
+    });
+    return bi;
+  }
   /* gray hints: the same set number from your last session of this lift */
   function phFor(e, j, ls) {
     const s = e.sets[j];
@@ -1168,11 +1236,11 @@
   function exCard(e, i) {
     if (!e.id) {
       const pn = PAT[e.pat]?.n || 'Movement';
-      return `<div class="ex" data-i="${i}"><div class="exh"><div class="grow"><div class="sm mute">${esc(pn)} · ${MUS[PAT[e.pat]?.mu] || ''}</div><div class="exn">Pick your ${esc(pn.toLowerCase())}</div></div><button class="btn sm ghost" data-act="exMenu" data-i="${i}" aria-label="Movement options">•••</button></div><div class="picks">${
+      return `<div class="ex dr" data-i="${i}"><div class="exh">${GRIP('ex')}<div class="grow"><div class="sm mute">${esc(pn)} · ${MUS[PAT[e.pat]?.mu] || ''}</div><div class="exn">Pick your ${esc(pn.toLowerCase())}</div></div><button class="btn sm ghost" data-act="exMenu" data-i="${i}" aria-label="Movement options">•••</button></div><div class="picks">${
         PAT[e.pat]
           ? bySets(allP(e.pat))
               .map(id => {
-                const l = hist(id)[0];
+                const l = histAll(id)[0];
                 return `<button class="pick" data-act="slotPick" data-i="${i}" data-ex="${esc(id)}"><b>${esc(exName(id))}</b><span>${l ? 'Last ' + sdate(l.w.date) : 'New'}</span></button>`;
               })
               .join('')
@@ -1181,38 +1249,41 @@
     }
     const A = S.active,
       ex = EX[e.id] || { n: e.id, pat: '', mu: '' },
-      ls = lastSess(e.id),
-      pb = priorBest(e.id, A),
+      ls = lastSess(e),
+      lo = ls ? null : lastSess(e, true),
+      pb = priorBest(tk(e.id, !!e.uni), A),
+      pj = prSet(e, pb),
       note = S.settings.notes[e.id],
       fl = S.settings.up[e.id],
       uni = !!e.uni,
       u = uni ? ' u' : '';
-    let h = `<div class="ex" data-i="${i}"><div class="exh"><div class="grow"><div class="exn">${esc(ex.n)}</div><div class="sm mute">${esc(PAT[ex.pat]?.n || '')} · ${MUS[ex.mu] || ''}${uni ? ' · Unilateral' : ''}</div></div><div class="row" style="flex-wrap:nowrap;gap:6px"><button class="anv ${e.up ? 'on' : ''}" data-act="upT" data-i="${i}" aria-pressed="${!!e.up}" aria-label="Move up in weight next time" title="Move up in weight next time">${ANV}</button><button class="btn sm" data-act="swapEx" data-i="${i}">Change</button><button class="btn sm ghost" data-act="exMenu" data-i="${i}" aria-label="Exercise options">•••</button></div></div>`;
+    let h = `<div class="ex dr" data-i="${i}"><div class="exh">${GRIP('ex')}<div class="grow"><div class="exn">${esc(ex.n)}</div><div class="sm mute">${esc(PAT[ex.pat]?.n || '')} · ${MUS[ex.mu] || ''}${uni ? ' · Unilateral' : ''}</div></div><div class="row" style="flex-wrap:nowrap;gap:6px"><button class="anv ${e.up ? 'on' : ''}" data-act="upT" data-i="${i}" aria-pressed="${!!e.up}" aria-label="Move up in weight next time" title="Move up in weight next time">${ANV}</button><button class="btn sm" data-act="swapEx" data-i="${i}">Change</button><button class="btn sm ghost" data-act="exMenu" data-i="${i}" aria-label="Exercise options">•••</button></div></div>`;
     if (fl && fl !== A.id)
       h += `<div class="upf">${ANV}<div><b>Move up in weight</b><br><span>You flagged this last session.</span></div></div>`;
     if (e.up) h += `<p class="sm red" style="margin:6px 0 0">Flagged: you'll be told to move up next time.</p>`;
     h += ls
       ? `<div class="last">Last · ${sdate(ls.w.date)}: <b>${ls.sets.map(s => fs(e.id, s)).join(', ')}</b></div>`
-      : `<div class="last mute">First time logging this lift.</div>`;
+      : lo
+        ? `<div class="last mute">First ${uni ? 'unilateral' : 'both-sides'} session of this lift. Last ${uni ? 'both sides' : 'unilateral'} · ${sdate(lo.w.date)}: ${lo.sets.map(s => fs(e.id, s)).join(', ')}</div>`
+        : `<div class="last mute">First time logging this lift.</div>`;
     h += `<p class="note" data-act="note" data-ex="${esc(e.id)}">${note ? 'Note: ' + esc(note) : '+ Add a note (seat, grip, cues)'}</p>`;
     h += `<div class="sethd${u}"><span>Set</span><span>${isBW(e.id) ? '+' + U() + ' on BW' : U()}</span><span></span>${uni ? '<span>Right</span><span>Left</span>' : '<span>Reps</span>'}<span></span></div><div class="sets">`;
     const inp = (k, j, v, ph, lbl, mode) =>
       `<input class="kpi" readonly inputmode="none" data-act="kp" data-in="${k}" data-i="${i}" data-j="${j}" value="${v}" placeholder="${ph}" aria-label="${lbl}">`;
     e.sets.forEach((s, j) => {
       const ph = phFor(e, j, ls),
-        L = ld(e.id, s, A.date),
-        isPr = pb.n && !s.wu && rr(s) > 0 && (L > pb.mw || e1(L, rr(s)) > pb.me + 0.05);
+        isPr = j === pj;
       let n = 0;
       for (let k = 0; k <= j; k++) if (!e.sets[k].wu) n++;
       h +=
-        `<div class="set${u} ${s.wu ? 'wu' : ''}"><button class="sn" data-act="wu" data-i="${i}" data-j="${j}" aria-label="Toggle warm-up">${s.wu ? 'W' : n}${isPr ? '<span class="pr" style="position:absolute;top:-7px;right:-8px;margin:0">PR</span>' : ''}</button>` +
+        `<div class="set${u} ${s.wu ? 'wu' : ''}"><button class="sn" data-act="wu" data-i="${i}" data-j="${j}" aria-label="Toggle warm-up">${s.wu ? 'W' : n}${isPr ? `<span class="pr sb" data-pr="${i}-${j}">PR</span>` : ''}</button>` +
         inp('w', j, fw(s.w), ph.w != null ? fw(ph.w) : isBW(e.id) ? '0' : '', isBW(e.id) ? 'Added weight' : 'Weight') +
         `<span class="x">×</span>` +
         inp('r', j, s.r ?? '', ph.r ?? '', uni ? 'Right reps' : 'Reps') +
         (uni ? inp('l', j, s.l ?? '', ph.l ?? '', 'Left reps') : '') +
         `<button class="del" data-act="delSet" data-i="${i}" data-j="${j}" aria-label="Remove set">×</button></div>`;
     });
-    h += `</div><div class="row" style="margin-top:8px"><button class="btn sm" data-act="addSet" data-i="${i}">+ Set</button><button class="btn sm" data-act="openEx" data-ex="${esc(e.id)}">History</button><span class="sm mute grow" style="text-align:right">Tap a set number to mark a warm-up</span></div></div>`;
+    h += `</div><div class="row" style="margin-top:8px"><button class="btn sm" data-act="addSet" data-i="${i}">+ Set</button><button class="btn sm" data-act="openEx" data-ex="${esc(e.id)}" data-u="${e.uni ? 1 : 0}">History</button><span class="sm mute grow" style="text-align:right">Tap a set number to mark a warm-up</span></div></div>`;
     return h;
   }
   /* only one workout at a time: returns true (and points you to it) if one is already going */
@@ -1229,7 +1300,7 @@
         !free && dd
           ? dd.p.map((pat, i) => {
               const id = dd.x[i] && EX[dd.x[i]] ? dd.x[i] : null;
-              return { id, pat, slot: i, sets: mkSets(id), uni: !!(id && S.settings.uni[id]) };
+              return { id, pat, slot: i, sets: mkSets(id), uni: uniPref(id) };
             })
           : [];
     S.active = { id: uid(), date: today(), day, free: !!free, name: name || dayName(day), ex, ts: Date.now() };
@@ -1238,9 +1309,9 @@
     go('workout');
   }
   const mkSets = id => {
-    const ls = id ? hist(id)[0] : null,
-      n = ls ? Math.max(1, work(ls.sets).length) : 2,
-      u = id && S.settings.uni[id];
+    const u = uniPref(id),
+      ls = id ? hist(tk(id, u))[0] || histAll(id)[0] : null,
+      n = ls ? Math.max(1, work(ls.sets).length) : 2;
     return Array.from({ length: n }, () => newSet(u));
   };
   const newSet = uni => (uni ? { w: null, r: null, l: null, wu: false } : { w: null, r: null, wu: false });
@@ -1284,7 +1355,7 @@
   };
   function pickEx(p) {
     const row = id => {
-      const l = hist(id)[0];
+      const l = histAll(id)[0];
       return `<button class="li" data-act="addExId" data-ex="${esc(id)}"><div class="grow"><div class="t1">${esc(exName(id))}</div><div class="t2">${
         l
           ? 'Last ' +
@@ -1308,7 +1379,8 @@
     swapIdx = null;
     if (si != null && A.ex[si]) {
       const e = A.ex[si];
-      e.uni = !!S.settings.uni[id];
+      e.uni = uniPref(id);
+      delete e.prc;
       if (!e.id || !e.sets.some(x => x.r || x.w || x.l)) e.sets = mkSets(id);
       else
         for (const x of e.sets) {
@@ -1323,7 +1395,7 @@
       render();
       return;
     }
-    A.ex.push({ id, pat: EX[id]?.pat, sets: mkSets(id), uni: !!S.settings.uni[id] });
+    A.ex.push({ id, pat: EX[id]?.pat, sets: mkSets(id), uni: uniPref(id) });
     saveActive();
     closeSheet();
     render();
@@ -1452,10 +1524,10 @@
       return (
         h +
         `<div class="list">${[...ids]
-          .map(id => ({ id, l: hist(id) }))
+          .map(id => ({ id, l: histAll(id) }))
           .sort((a, b) => (a.l[0].w.date < b.l[0].w.date ? 1 : -1))
           .map(({ id, l }) => {
-            const mi = maxInfo(id);
+            const mi = maxInfo(tk(id, mainU(id)));
             return `<button class="li chev" data-act="openEx" data-ex="${esc(id)}"><div class="grow"><div class="t1">${esc(exName(id))}</div><div class="t2">${l.length} sessions · last ${sdate(l[0].w.date)}${mi.e ? ' · e1RM ' + fwu(Math.round(mi.e)) : ''}</div></div></button>`;
           })
           .join('')}</div>`
@@ -1486,14 +1558,27 @@
       shd(esc(w.name)) +
         `<p class="mute" style="margin:0">${fdate(w.date)}${w.free ? ' · Freestyle' : ''}</p><div class="stats"><div class="stat"><b>${wSets(w)}</b><span>working sets</span></div><div class="stat"><b>${fint(toU(wVol(w)))}</b><span>volume, ${U()}</span></div><div class="stat"><b>${prs.length}</b><span>PRs</span></div></div>` +
         (prs.length ? `<div class="list">${prs.map(prRow).join('')}</div>` : '') +
-        `<div class="list">${w.ex.map(e => `<button class="li" data-act="openEx" data-ex="${esc(e.id)}"><div class="grow"><div class="t1">${esc(exName(e.id))}</div><div class="t2">${e.sets.map(s => fs(e.id, s)).join(', ')}</div></div></button>`).join('')}</div>
+        `<div class="list">${w.ex.map(e => `<button class="li" data-act="openEx" data-ex="${esc(e.id)}" data-u="${isUniE(e) ? 1 : 0}"><div class="grow"><div class="t1">${esc(exName(e.id))}</div><div class="t2">${e.sets.map(s => fs(e.id, s)).join(', ')}</div></div></button>`).join('')}</div>
  <div class="grid2"><button class="btn" data-act="delW" data-id="${esc(id)}">Delete</button><button class="btn" data-act="editW" data-id="${esc(id)}">Edit</button></div>`
     );
   }
-  function openEx(id, all) {
+  /* the mode a lift was last logged in (or will start in, if never logged) */
+  const mainU = id => {
+    const l = histAll(id)[0];
+    if (!l) return uniPref(id);
+    const e = l.w.ex.find(x => x.id === id);
+    return e ? isUniE(e) : false;
+  };
+  /* one lift's history; unilateral and both-sides sessions each get their own stats, trend and list */
+  function openEx(id, all, um) {
     openT.delete('ex');
-    const l = hist(id, S.active?.id),
-      mi = maxInfo(id),
+    const has = u => hist(tk(id, u), S.active?.id).length > 0;
+    let u = um === '1' ? true : um === '0' ? false : mainU(id);
+    if (!has(u) && has(!u)) u = !u;
+    const both = has(true) && has(false),
+      k = tk(id, u);
+    const l = hist(k, S.active?.id),
+      mi = maxInfo(k),
       note = S.settings.notes[id],
       shown = all ? l : l.slice(0, 5);
     const pts = [...l]
@@ -1513,8 +1598,19 @@
       .filter(p => p.y > 0);
     sheet(
       shd(esc(exName(id))) +
-        `<p class="mute sm" style="margin:0">${esc(PAT[EX[id]?.pat]?.n || '')} · ${MUS[EX[id]?.mu] || ''}</p>
- <div class="stats"><div class="stat"><b>${mi.e ? fw(Math.round(mi.e)) : '—'}</b><span>est. 1RM</span></div><div class="stat"><b>${mi.t ? fw(mi.t) : '—'}</b><span>tested max</span></div><div class="stat"><b>${l.length}</b><span>sessions</span></div></div>` +
+        `<p class="mute sm" style="margin:0">${esc(PAT[EX[id]?.pat]?.n || '')} · ${MUS[EX[id]?.mu] || ''}${both ? '' : u ? ' · Unilateral' : ''}</p>` +
+        (both
+          ? `<div class="seg" style="margin-top:10px">${[
+              [0, 'Both sides'],
+              [1, 'Unilateral']
+            ]
+              .map(
+                ([v, n]) =>
+                  `<button class="${+u === v ? 'on' : ''}" data-act="${all ? 'openExAll' : 'openEx'}" data-ex="${esc(id)}" data-u="${v}">${n}</button>`
+              )
+              .join('')}</div>`
+          : '') +
+        `<div class="stats"><div class="stat"><b>${mi.e ? fw(Math.round(mi.e)) : '—'}</b><span>est. 1RM</span></div><div class="stat"><b>${mi.t ? fw(mi.t) : '—'}</b><span>tested max</span></div><div class="stat"><b>${l.length}</b><span>sessions</span></div></div>` +
         (pts.length > 1
           ? trendBox(
               'ex',
@@ -1528,7 +1624,7 @@
           ? `<table class="t">${shown.map(h => `<tr><td>${sdate(h.w.date)}<div class="sm mute">${esc(h.w.name)}</div></td><td class="n">${h.sets.map(s => fs(id, s)).join('<br>')}</td></tr>`).join('')}</table>`
           : '<p class="empty">Not logged yet.</p>') +
         (!all && l.length > 5
-          ? `<button class="btn full" data-act="openExAll" data-ex="${esc(id)}" style="margin-top:10px">Show all ${l.length} sessions</button>`
+          ? `<button class="btn full" data-act="openExAll" data-ex="${esc(id)}" data-u="${u ? 1 : 0}" style="margin-top:10px">Show all ${l.length} sessions</button>`
           : '')
     );
   }
@@ -1566,8 +1662,9 @@
   /* ---------- progress ---------- */
   function vProgress() {
     const mxT = (id, lbl) => {
-      const m = maxInfo(id);
-      return `<button class="mx" data-act="openEx" data-ex="${id}"><div class="l">${lbl}</div><div class="v">${m.e ? fw(Math.round(m.e)) : '—'}<small>${U()}</small></div><div class="s">Est. 1RM${m.ed ? ' · ' + sdate(m.ed) : ''}</div><div class="s" style="margin-top:6px">Tested: ${m.t ? fwu(m.t) + ' · ' + sdate(m.td) : 'none yet'}</div></button>`;
+      const u = mainU(id),
+        m = maxInfo(tk(id, u));
+      return `<button class="mx" data-act="openEx" data-ex="${id}" data-u="${u ? 1 : 0}"><div class="l">${lbl}</div><div class="v">${m.e ? fw(Math.round(m.e)) : '—'}<small>${U()}</small></div><div class="s">Est. 1RM${m.ed ? ' · ' + sdate(m.ed) : ''}</div><div class="s" style="margin-top:6px">Tested: ${m.t ? fwu(m.t) + ' · ' + sdate(m.td) : 'none yet'}</div></button>`;
     };
     const wv = weekVol(vweek),
       tg = S.settings.targets,
@@ -1685,7 +1782,7 @@
     h += `<h2>Rest timer</h2><div class="card"><div class="row"><div class="grow"><b>${S.settings.rest.on ? 'On' : 'Off'}</b><div class="sm mute">Starts when you finish a set's reps and tap Next, with a chime when time is up. Keep the app open to hear it.</div></div><button class="btn sm ${S.settings.rest.on ? 'pri' : ''}" data-act="restOn" role="switch" aria-checked="${S.settings.rest.on}">${S.settings.rest.on ? 'Turn off' : 'Turn on'}</button></div>${S.settings.rest.on ? `<label class="f" for="rs">Rest length</label><select id="rs" data-in="restSec">${[45, 60, 90, 120, 150, 180, 240, 300].map(v => `<option value="${v}" ${S.settings.rest.sec === v ? 'selected' : ''}>${Math.floor(v / 60)}:${pad(v % 60)}</option>`).join('')}</select>` : ''}</div>`;
     h += `<div class="grp">App</div>`;
     h += `<h2 class="g1">Units</h2><div class="seg">${['lb', 'kg'].map(u => `<button class="${U() === u ? 'on' : ''}" data-act="units" data-u="${u}">${u === 'lb' ? 'Pounds (lb)' : 'Kilograms (kg)'}</button>`).join('')}</div>`;
-    h += `<h2>Theme</h2><div class="card thc"><i data-sw="${esc(st.theme)}"></i><div class="grow"><b>${esc((THEMES.find(x => x[0] === st.theme) || THEMES[0])[1])}</b><div class="sm mute">Current theme</div></div><button class="btn sm" data-act="themeMenu">Adjust theme</button></div>`;
+    h += `<h2>Theme</h2><div class="card"><div class="thc"><i data-sw="${esc(st.theme)}"></i><div class="grow"><b>${esc((THEMES.find(x => x[0] === st.theme) || THEMES[0])[1])}</b><div class="sm mute">Current theme</div></div></div><button class="btn sm" data-act="themeMenu" style="margin-top:10px">Adjust theme</button></div>`;
     h += `<div class="grp">Your data</div>`;
     h += `<h2 class="g1">Backup</h2><div class="card"><p class="sm">Your log is saved on this phone. Save a backup now and then and keep it in Files or iCloud Drive. Ironclad reminds you on the 1st of Jan, Mar, May, Jul, Sep and Nov.</p><p class="sm mute">${st.bkAt ? 'Last backup ' + fdate(st.bkAt) + '. ' : ''}Next reminder ${fdate(bkNext(today()))}.</p><div class="row"><button class="btn sm pri" data-act="dlBk">Save backup</button><button class="btn sm" data-act="copyBk">Copy backup</button><button class="btn sm" data-act="restoreBk">Restore</button></div></div>`;
     h += `<h2>Export</h2><div class="card"><p class="sm">One Excel file with every set, your workouts, personal bests per lift, weekly sets per muscle, body weight and cardio.</p><button class="btn sm" data-act="xlsx">Export to Excel</button></div>`;
@@ -1703,12 +1800,12 @@
     const d = dayDraft;
     sheet(
       shd('Edit ' + esc(st.days[k].n)) +
-        `<label class="f" for="dn">Name</label><input id="dn" value="${esc(d.n)}"><p class="sm mute" style="margin:14px 0 6px">Movements, in the order you do them. Use the arrows to reorder.</p>` +
+        `<label class="f" for="dn">Name</label><input id="dn" value="${esc(d.n)}"><p class="sm mute" style="margin:14px 0 6px">Movements, in the order you do them. Hold the grip to drag, or use the arrows.</p>` +
         (d.p.length
           ? `<div class="list">${d.p
               .map(
                 (p, i) =>
-                  `<div class="li" data-i="${i}" style="flex-wrap:wrap"><div class="grow" style="min-width:150px"><div class="t1">${i + 1}. ${esc(PAT[p]?.n || p)}</div><select data-in="slotx" data-i="${i}" style="margin-top:6px;min-height:40px;font-size:15px"><option value="">Ask me each time</option>${
+                  `<div class="li dr" data-i="${i}" style="flex-wrap:wrap">${GRIP('slot', k)}<div class="grow" style="min-width:150px"><div class="t1">${i + 1}. ${esc(PAT[p]?.n || p)}</div><select data-in="slotx" data-i="${i}" style="margin-top:6px;min-height:40px;font-size:15px"><option value="">Ask me each time</option>${
                     PAT[p]
                       ? allP(p)
                           .map(
@@ -1891,7 +1988,7 @@
     else {
       s[kf.k] = isNaN(n) ? null : Math.round(n);
       if (s.w == null && !isNaN(n)) {
-        const ph = phFor(e, kf.j, lastSess(e.id));
+        const ph = phFor(e, kf.j, lastSess(e));
         if (ph.w != null) {
           s.w = ph.w;
           const we = document.querySelector(`.kpi[data-i="${kf.i}"][data-j="${kf.j}"][data-in="w"]`);
@@ -1950,7 +2047,7 @@
       o = KO(e),
       x = o.indexOf(kf.k);
     if (kf.k === 'w' && s.w == null) {
-      const ph = phFor(e, kf.j, lastSess(e.id));
+      const ph = phFor(e, kf.j, lastSess(e));
       if (ph.w != null) {
         s.w = ph.w;
         saveActive();
@@ -1958,15 +2055,69 @@
     }
     if (x < o.length - 1) kf = { i: kf.i, j: kf.j, k: o[x + 1], fresh: true };
     else {
+      const cel = prCheck(kf.i, kf.j);
       if (rr(s) > 0 && S.settings.rest.on) startRest();
       if (kf.j < e.sets.length - 1) kf = { i: kf.i, j: kf.j + 1, k: 'w', fresh: true };
       else {
         kpClose();
+        if (cel) prCelebrate(cel);
+        return;
+      }
+      if (cel) {
+        render();
+        kpMark(true);
+        prCelebrate(cel);
         return;
       }
     }
     render();
     kpMark(true);
+  }
+  /* a small, one-time nod the first time a lift hits a PR in this workout */
+  function prCheck(i, j) {
+    const e = S.active.ex[i];
+    if (!e?.id || e.prc) return null;
+    const pb = priorBest(tk(e.id, !!e.uni), S.active);
+    if (prSet(e, pb) !== j) return null;
+    e.prc = 1;
+    saveActive();
+    return { i, j, n: exName(e.id) };
+  }
+  let prT;
+  function prCelebrate(c) {
+    document.querySelector(`.pr.sb[data-pr="${c.i}-${c.j}"]`)?.classList.add('pop');
+    buzz();
+    let el = $('#prpop');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'prpop';
+      el.setAttribute('role', 'status');
+      document.body.appendChild(el);
+    }
+    el.innerHTML = `<span class="pr">PR</span> ${esc(c.n)}`;
+    el.classList.remove('on');
+    void el.offsetWidth;
+    el.classList.add('on');
+    clearTimeout(prT);
+    prT = setTimeout(() => el.classList.remove('on'), 2200);
+  }
+  /* light tap of haptic feedback where the phone allows it (Android vibrate; iOS 18+ switch-input trick) */
+  function buzz() {
+    try {
+      if (navigator.vibrate) {
+        navigator.vibrate(12);
+        return;
+      }
+      let l = $('#hap');
+      if (!l) {
+        l = document.createElement('label');
+        l.id = 'hap';
+        l.setAttribute('aria-hidden', 'true');
+        l.innerHTML = '<input type="checkbox" switch tabindex="-1">';
+        document.body.appendChild(l);
+      }
+      l.click();
+    } catch (err) {}
   }
   document.addEventListener('keydown', ev => {
     if (!kf || ev.metaKey || ev.ctrlKey) return;
@@ -1978,6 +2129,143 @@
     else return;
     ev.preventDefault();
   });
+
+  /* ---------- drag to reorder ---------- */
+  /* Hold the grip about half a second (a buzz where the phone allows), then drag. The page can't scroll under your
+     finger while dragging; it scrolls itself near the top and bottom edges. Workout cards fold to their names while
+     you drag so the list is short. Move up / Move down stay in the ••• menu. */
+  let drg = null;
+  const HOLD = 450;
+  document.addEventListener('pointerdown', ev => {
+    const g = ev.target.closest('.grip');
+    if (!g || drg || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    const row = g.closest('.dr');
+    if (!row) return;
+    ev.preventDefault();
+    const st = { g, row, pid: ev.pointerId, y0: ev.clientY, y: ev.clientY, on: false, raf: 0 };
+    drg = st;
+    g.classList.add('hold');
+    try {
+      g.setPointerCapture(ev.pointerId);
+    } catch (err) {}
+    st.t = setTimeout(() => dragStart(st), HOLD);
+  });
+  document.addEventListener('pointermove', ev => {
+    const st = drg;
+    if (!st || ev.pointerId !== st.pid) return;
+    st.y = ev.clientY;
+    if (!st.on) {
+      if (Math.abs(st.y - st.y0) > 12) dragEnd(false);
+      return;
+    }
+    ev.preventDefault();
+    dragUpdate();
+  });
+  document.addEventListener('pointerup', ev => drg && ev.pointerId === drg.pid && dragEnd(true));
+  document.addEventListener('pointercancel', ev => drg && ev.pointerId === drg.pid && dragEnd(true));
+  /* lock page scrolling while a grip is held or dragged */
+  document.addEventListener(
+    'touchmove',
+    ev => {
+      if (drg) ev.preventDefault();
+    },
+    { passive: false }
+  );
+  document.addEventListener('contextmenu', ev => {
+    if (ev.target.closest('.grip')) ev.preventDefault();
+  });
+  const dragRows = st => [...st.box.children].filter(x => x.classList.contains('dr'));
+  function dragStart(st) {
+    if (drg !== st) return;
+    st.on = true;
+    st.kind = st.g.dataset.dl;
+    st.box = st.row.parentElement;
+    st.sc = st.row.closest('#sheet');
+    if (kf) {
+      kf = null;
+      kpHide();
+    }
+    buzz();
+    if (st.kind === 'ex') {
+      document.body.classList.add('reord');
+      const r = st.row.getBoundingClientRect();
+      window.scrollBy(0, r.top + r.height / 2 - st.y);
+    }
+    st.row.classList.add('dragging');
+    document.body.classList.add('dragon');
+    const r = st.row.getBoundingClientRect();
+    st.grab = st.y - r.top;
+    dragUpdate();
+    autoScroll(st);
+  }
+  function dragUpdate() {
+    const st = drg,
+      row = st.row;
+    row.style.transform = '';
+    for (let n = 0; n < 50; n++) {
+      const rows = dragRows(st),
+        i = rows.indexOf(row),
+        prev = rows[i - 1],
+        next = rows[i + 1],
+        mid = el => {
+          const r = el.getBoundingClientRect();
+          return r.top + r.height / 2;
+        };
+      /* move the neighbor, never the dragged row, so the held grip stays put in the page */
+      if (prev && st.y < mid(prev)) st.box.insertBefore(prev, row.nextSibling);
+      else if (next && st.y > mid(next)) st.box.insertBefore(next, row);
+      else break;
+    }
+    row.style.transform = `translateY(${st.y - st.grab - row.getBoundingClientRect().top}px)`;
+  }
+  function autoScroll(st) {
+    const step = () => {
+      if (drg !== st || !st.on) return;
+      const H = st.sc ? st.sc.getBoundingClientRect() : { top: 0, bottom: innerHeight },
+        top = H.top + (st.sc ? 50 : 90),
+        bot = H.bottom - (st.sc ? 50 : 110);
+      const d = st.y < top ? -Math.min(18, (top - st.y) / 3 + 4) : st.y > bot ? Math.min(18, (st.y - bot) / 3 + 4) : 0;
+      if (d) {
+        if (st.sc) st.sc.scrollTop += d;
+        else window.scrollBy(0, d);
+        dragUpdate();
+      }
+      st.raf = requestAnimationFrame(step);
+    };
+    st.raf = requestAnimationFrame(step);
+  }
+  function dragEnd(drop) {
+    const st = drg;
+    if (!st) return;
+    drg = null;
+    clearTimeout(st.t);
+    cancelAnimationFrame(st.raf);
+    st.g.classList.remove('hold');
+    if (!st.on) return;
+    const order = dragRows(st).map(x => +x.dataset.i);
+    st.row.classList.remove('dragging');
+    st.row.style.transform = '';
+    document.body.classList.remove('reord', 'dragon');
+    const moved = drop && order.some((v, i) => v !== i);
+    if (st.kind === 'slot') {
+      if (moved && dayDraft) {
+        dayDraft.p = order.map(i => dayDraft.p[i]);
+        dayDraft.x = order.map(i => dayDraft.x[i]);
+      }
+      const top = st.sc?.scrollTop || 0;
+      editDay(st.g.dataset.day, 1);
+      if (st.sc) st.sc.scrollTop = top;
+      return;
+    }
+    const A = S.active;
+    const ni = order.indexOf(+st.row.dataset.i);
+    if (moved && A) {
+      A.ex = order.map(i => A.ex[i]);
+      saveActive();
+    }
+    render();
+    document.querySelectorAll('.ex')[ni]?.scrollIntoView({ block: 'center' });
+  }
 
   /* ---------- excel export ---------- */
   function loadXLSX() {
@@ -2058,7 +2346,7 @@
       }
     }
     const ids = new Set();
-    for (const w of S.workouts) for (const e of w.ex) ids.add(e.id);
+    for (const w of S.workouts) for (const e of w.ex) ids.add(tkE(e));
     const bests = [
       [
         'Exercise',
@@ -2075,13 +2363,14 @@
         'Note'
       ]
     ];
-    for (const id of ids) {
-      const h = hist(id),
-        mi = maxInfo(id);
+    for (const k of ids) {
+      const id = tkId(k),
+        h = hist(k),
+        mi = maxInfo(k);
       let hv = 0;
       for (const x of h) for (const st of work(x.sets)) hv = Math.max(hv, ld(id, st, x.w.date));
       bests.push([
-        exName(id),
+        exName(id) + (tkUni(k) ? ' (unilateral)' : ''),
         PAT[EX[id]?.pat]?.n || '',
         MUS[EX[id]?.mu] || '',
         h.length,
@@ -2397,14 +2686,14 @@
         e = S.active.ex[i];
       sheet(
         shd(esc(e.id ? exName(e.id) : PAT[e.pat]?.n || '')) +
-          `<div class="list"><button class="li" data-act="moveEx" data-i="${i}" data-n="-1">Move up</button><button class="li" data-act="moveEx" data-i="${i}" data-n="1">Move down</button><button class="li" data-act="swapEx" data-i="${i}">Choose a different lift</button>${e.id ? `<button class="li" data-act="uni" data-i="${i}">${e.uni ? 'Unilateral is on. Switch back to both sides' : 'Unilateral: log right and left'}</button>` : ''}${e.id ? `<button class="li" data-act="openEx" data-ex="${esc(e.id)}">History</button>` : ''}<button class="li red" data-act="rmEx" data-i="${i}">Remove from workout</button></div>`
+          `<div class="list"><button class="li" data-act="moveEx" data-i="${i}" data-n="-1">Move up</button><button class="li" data-act="moveEx" data-i="${i}" data-n="1">Move down</button><button class="li" data-act="swapEx" data-i="${i}">Choose a different lift</button>${e.id ? `<button class="li" data-act="uni" data-i="${i}">${e.uni ? 'Unilateral is on. Switch back to both sides' : 'Unilateral: log right and left'}</button>` : ''}${e.id ? `<button class="li" data-act="openEx" data-ex="${esc(e.id)}" data-u="${e.uni ? 1 : 0}">History</button>` : ''}<button class="li red" data-act="rmEx" data-i="${i}">Remove from workout</button></div>`
       );
     },
     uni: b => {
       const e = S.active.ex[+b.dataset.i];
       e.uni = !e.uni;
-      if (e.uni) S.settings.uni[e.id] = 1;
-      else delete S.settings.uni[e.id];
+      delete e.prc;
+      S.settings.uni[e.id] = e.uni ? 1 : 0;
       for (const x of e.sets) {
         if (e.uni) {
           if (x.l === undefined) x.l = null;
@@ -2414,7 +2703,11 @@
       saveActive();
       closeSheet();
       render();
-      toast(e.uni ? 'Unilateral: log right and left reps. Volume counts both sides.' : 'Back to both sides together');
+      toast(
+        e.uni
+          ? 'Unilateral: log right and left reps. Hints and PRs come from your unilateral sessions.'
+          : 'Both sides together. Hints and PRs come from your both-sides sessions.'
+      );
     },
     upT: b => {
       const e = S.active.ex[+b.dataset.i];
@@ -2581,8 +2874,8 @@
       closeSheet();
       render();
     },
-    openEx: b => openEx(b.dataset.ex),
-    openExAll: b => openEx(b.dataset.ex, true),
+    openEx: b => openEx(b.dataset.ex, false, b.dataset.u),
+    openExAll: b => openEx(b.dataset.ex, true, b.dataset.u),
     openW: b => openW(b.dataset.id),
     delW: b => {
       const i = S.workouts.findIndex(w => w.id === b.dataset.id);
@@ -2603,6 +2896,7 @@
       if (!w) return closeSheet();
       S.active = clone(w);
       S.active.edit = true;
+      for (const e of S.active.ex) e.uni = isUniE(e);
       saveActive();
       closeSheet();
       go('workout');
@@ -2959,6 +3253,7 @@
     toast('Something went wrong there. Try again, or reload the app.');
   }
   document.addEventListener('click', e => {
+    if (e.target.closest('#hap')) return; /* haptic helper, not a real tap */
     if (kf && !e.target.closest('#kp') && !e.target.closest('.kpi')) kpClose();
     const b = e.target.closest('[data-act]');
     if (!b) return;
