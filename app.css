@@ -996,6 +996,14 @@ body.kpo #rest {
   vertical-align: 2px;
   margin-left: 6px;
 }
+/* PR line inside a lift panel (saved workout sheet) */
+.prl {
+  color: var(--ink);
+}
+.prl .pr {
+  margin: 0 4px 0 0;
+  vertical-align: 1px;
+}
 .stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
