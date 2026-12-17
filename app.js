@@ -405,6 +405,16 @@
   /* patch notes, newest first: [version, date, changes] */
   const PATCH = [
     [
+      '2.0',
+      'Dec 17, 2026',
+      [
+        'Sync across devices: sign in with your email in Setup, under Your data. Ironclad emails you a code, and your log, setup and notes stay the same on every device you sign in on.',
+        'Your log still lives on each phone, so the app works with no connection and catches up when you are back online.',
+        'A workout in progress stays on the phone you started it on, and shows up everywhere once you finish it.',
+        'Deleting a workout, cardio session or body weight entry on one device deletes it on the others too.'
+      ]
+    ],
+    [
       '1.2',
       'Dec 17, 2026',
       [
@@ -499,7 +509,7 @@
   ];
   const BENCH = 'barbell-bench-press',
     SQUAT = 'barbell-back-squat',
-    VER = '1.2'; /* also shown in the header (set below) and in sw.js's cache name */
+    VER = '2.0'; /* also shown in the header (set below) and in sw.js's cache name */
 
   /* ---------- state ---------- */
   /* Everything is saved as JSON under one localStorage key:
@@ -577,7 +587,15 @@
     return s;
   }
   function blank() {
-    return { settings: blankSettings(), workouts: [], cardio: [], bw: { list: [], _t: 0 }, active: null, activeT: 0 };
+    return {
+      settings: blankSettings(),
+      workouts: [],
+      cardio: [],
+      bw: { list: [], _t: 0 },
+      del: {},
+      active: null,
+      activeT: 0
+    };
   }
   /* drop records too damaged to show (no id or date) and repair missing lists; returns how many were dropped */
   function cleanData(j) {
@@ -595,6 +613,7 @@
     );
     j.cardio = keep(j.cardio, c => isObj(c) && typeof c.date === 'string');
     if (!isObj(j.bw)) j.bw = { list: [], _t: 0 };
+    if (!isObj(j.del)) j.del = {}; /* deletion markers for sync: 'w:'+id, 'c:'+id, 'b:'+date -> time */
     j.bw.list = keep(j.bw.list, x => isObj(x) && typeof x.d === 'string' && typeof x.w === 'number');
     if (j.active != null && !(isObj(j.active) && typeof j.active.date === 'string')) {
       j.active = null;
@@ -695,6 +714,7 @@
       } catch (e) {
         toast('Could not save. Phone storage may be full.');
       }
+      syncSoon();
     }, 120);
   }
   /* write right away when the app is closed or sent to the background (iOS may not fire pagehide) */
@@ -1817,7 +1837,8 @@
     h += `<h2 class="g1">Units</h2><div class="seg">${['lb', 'kg'].map(u => `<button class="${U() === u ? 'on' : ''}" data-act="units" data-u="${u}">${u === 'lb' ? 'Pounds (lb)' : 'Kilograms (kg)'}</button>`).join('')}</div>`;
     h += `<h2>Theme</h2><div class="card"><div class="thc"><i data-sw="${esc(st.theme)}"></i><div class="grow"><b>${esc((THEMES.find(x => x[0] === st.theme) || THEMES[0])[1])}</b><div class="sm mute">Current theme</div></div></div><button class="btn sm" data-act="themeMenu" style="margin-top:10px">Adjust theme</button></div>`;
     h += `<div class="grp">Your data</div>`;
-    h += `<h2 class="g1">Backup</h2><div class="card"><p class="sm">Your log is saved on this phone. Save a backup now and then and keep it in Files or iCloud Drive. Ironclad reminds you on the 1st of Jan, Mar, May, Jul, Sep and Nov.</p><p class="sm mute">${st.bkAt ? 'Last backup ' + fdate(st.bkAt) + '. ' : ''}Next reminder ${fdate(bkNext(today()))}.</p><div class="row"><button class="btn sm pri" data-act="dlBk">Save backup</button><button class="btn sm" data-act="copyBk">Copy backup</button><button class="btn sm" data-act="restoreBk">Restore</button></div></div>`;
+    h += vSync().replace('<h2>', '<h2 class="g1">');
+    h += `<h2${syOn() ? '' : ' class="g1"'}>Backup</h2><div class="card"><p class="sm">Your log is saved on this phone. Save a backup now and then and keep it in Files or iCloud Drive. Ironclad reminds you on the 1st of Jan, Mar, May, Jul, Sep and Nov.</p><p class="sm mute">${st.bkAt ? 'Last backup ' + fdate(st.bkAt) + '. ' : ''}Next reminder ${fdate(bkNext(today()))}.</p><div class="row"><button class="btn sm pri" data-act="dlBk">Save backup</button><button class="btn sm" data-act="copyBk">Copy backup</button><button class="btn sm" data-act="restoreBk">Restore</button></div></div>`;
     h += `<h2>Export</h2><div class="card"><p class="sm">One Excel file with every set, your workouts, personal bests per lift, weekly sets per muscle, body weight and cardio.</p><button class="btn sm" data-act="xlsx">Export to Excel</button></div>`;
     h += `<p class="sm mute" style="text-align:center;margin:18px 0">Ironclad version ${VER}<br><span style="font-size:12px">Body map art from react-native-body-highlighter (MIT)</span><br><button class="btn sm ghost" data-act="patchNotes" style="font-size:12px;min-height:28px;margin-top:6px;padding:2px 8px">See patch notes</button></p>`;
     return h;
@@ -2914,6 +2935,7 @@
       const i = S.workouts.findIndex(w => w.id === b.dataset.id);
       if (i < 0) return closeSheet();
       const w = S.workouts.splice(i, 1)[0];
+      S.del['w:' + w.id] = Date.now();
       saveLocal();
       closeSheet();
       render();
@@ -2989,6 +3011,7 @@
       const i = S.cardio.findIndex(x => x.id === b.dataset.id);
       if (i < 0) return closeSheet();
       const c = S.cardio.splice(i, 1)[0];
+      S.del['c:' + c.id] = Date.now();
       saveLocal();
       closeSheet();
       render();
@@ -3011,7 +3034,7 @@
         return;
       }
       S.bw.list = S.bw.list.filter(x => x.d !== d);
-      S.bw.list.push({ d, w: fromU(v) });
+      S.bw.list.push({ d, w: fromU(v), _t: Date.now() });
       saveBw();
       render();
       toast('Body weight saved');
@@ -3019,9 +3042,11 @@
     delBw: b => {
       const old = [...S.bw.list];
       S.bw.list = S.bw.list.filter(x => x.d !== b.dataset.d);
+      S.del['b:' + b.dataset.d] = Date.now();
       saveBw();
       render();
       toast('Entry deleted', () => {
+        for (const x of old) if (x.d === b.dataset.d) x._t = Date.now();
         S.bw.list = old;
         saveBw();
         render();
@@ -3348,6 +3373,281 @@
       render();
     }
   });
+  /* ---------- sync across devices (2.0) ----------
+     Optional. Sign in with an emailed code (Supabase Auth); the whole log (not a workout in progress) is kept as one
+     row per person in the ironclad_data table, readable only by that person. Every device merges record by record:
+     the newer _t wins, and deletions leave a dated marker in S.del ('w:'+id, 'c:'+id, 'b:'+date) so they spread too.
+     Sign-in tokens live under their own key so they never end up in a backup. */
+  const SB = { url: 'SUPABASE_URL', key: 'SUPABASE_KEY' };
+  const SYK = LS + '.sync';
+  const syOn = () => /^https:\/\//.test(SB.url) && SB.key.length > 20;
+  let sy = (() => {
+    try {
+      const j = JSON.parse(localStorage.getItem(SYK) || 'null');
+      return isObj(j) ? j : {};
+    } catch (e) {
+      return {};
+    }
+  })();
+  let syBusy = null,
+    syT = null,
+    syAgain = false,
+    syMsg = '',
+    syStep = sy.pend ? 'code' : '';
+  const sySave = () => {
+    try {
+      localStorage.setItem(SYK, JSON.stringify(sy));
+    } catch (e) {}
+  };
+  const signedIn = () => syOn() && !!sy.rt;
+  async function sbCall(path, body, opt = {}) {
+    const h = { apikey: SB.key, 'Content-Type': 'application/json' };
+    if (opt.tok) h.Authorization = 'Bearer ' + opt.tok;
+    if (opt.prefer) h.Prefer = opt.prefer;
+    const r = await fetch(SB.url.replace(/\/+$/, '') + path, {
+      method: opt.method || (body ? 'POST' : 'GET'),
+      headers: h,
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const t = await r.text();
+    let j = null;
+    try {
+      j = t ? JSON.parse(t) : null;
+    } catch (e) {}
+    if (!r.ok) {
+      const err = new Error((j && (j.msg || j.message || j.error_description || j.error)) || 'HTTP ' + r.status);
+      err.status = r.status;
+      throw err;
+    }
+    return j;
+  }
+  const keepTokens = j => {
+    sy.at = j.access_token;
+    sy.rt = j.refresh_token;
+    sy.exp = Date.now() + (+j.expires_in || 3600) * 1000;
+    if (j.user?.id) sy.uid = j.user.id;
+    if (j.user?.email) sy.email = j.user.email;
+    sySave();
+  };
+  async function syToken() {
+    if (sy.at && sy.exp - Date.now() > 60e3) return sy.at;
+    try {
+      keepTokens(await sbCall('/auth/v1/token?grant_type=refresh_token', { refresh_token: sy.rt }));
+    } catch (e) {
+      /* a rejected refresh token means the sign-in ended; a network error just means try later */
+      if (e.status >= 400 && e.status < 500) {
+        sy = { email: sy.email, last: sy.last, out: 1 };
+        sySave();
+      }
+      throw e;
+    }
+    return sy.at;
+  }
+  const tOf = x => (isObj(x) && +x._t) || 0;
+  /* merges cloud data r into S; returns true if anything on this phone changed */
+  function syMerge(r, first) {
+    let ch = false;
+    const del = isObj(S.del) ? S.del : (S.del = {});
+    for (const [k, t] of Object.entries(isObj(r.del) ? r.del : {}))
+      if (+t > (+del[k] || 0)) {
+        del[k] = +t;
+        ch = true;
+      }
+    /* first sync on a device: the copy that already has workouts keeps its setup; after that, the newer edit wins */
+    const rw = arr(r.workouts).length,
+      lw = S.workouts.length,
+      takeSet = first && (rw || lw) ? rw > 0 : tOf(r.settings) > tOf(S.settings);
+    if (isObj(r.settings) && takeSet) {
+      const keep = [S.settings.bkLast, S.settings.bkAt];
+      S.settings = fillSettings(clone(r.settings));
+      if (keep[0] > S.settings.bkLast) S.settings.bkLast = keep[0];
+      if (keep[1] > S.settings.bkAt) S.settings.bkAt = keep[1];
+      ch = true;
+    }
+    const list = (mine, theirs, key, pre) => {
+      const m = new Map(mine.map(x => [key(x), x]));
+      for (const x of theirs) {
+        const o = m.get(key(x));
+        if (!o || tOf(x) > tOf(o)) {
+          m.set(key(x), clone(x));
+          ch = true;
+        }
+      }
+      const out = [];
+      for (const [k, x] of m) {
+        if ((+del[pre + k] || 0) >= tOf(x)) {
+          if (mine.includes(x)) ch = true;
+          continue;
+        }
+        out.push(x);
+      }
+      return out;
+    };
+    S.workouts = list(S.workouts, arr(r.workouts), w => w.id, 'w:');
+    S.cardio = list(S.cardio, arr(r.cardio), c => c.id, 'c:');
+    S.bw.list = list(S.bw.list, arr(r.bw?.list), x => x.d, 'b:');
+    return ch;
+  }
+  /* a short summary of what a copy holds, to skip uploading when the cloud already matches */
+  const sySig = d =>
+    JSON.stringify([
+      tOf(d.settings),
+      ...[arr(d.workouts), arr(d.cardio), arr(d.bw?.list)].map(l => l.map(x => (x.id ?? x.d) + ':' + tOf(x)).sort()),
+      Object.entries(isObj(d.del) ? d.del : {}).sort()
+    ]);
+  /* settings changed by any path count as edited, even if that path didn't stamp them */
+  const setSig = () => JSON.stringify({ ...S.settings, _t: 0 });
+  const syPayload = () => ({
+    v: 1,
+    settings: S.settings,
+    workouts: S.workouts,
+    cardio: S.cardio,
+    bw: S.bw,
+    del: S.del
+  });
+  async function syncNow(manual) {
+    if (!signedIn()) return;
+    if (syBusy) {
+      syAgain = true;
+      return syBusy;
+    }
+    clearTimeout(syT);
+    syBusy = (async () => {
+      try {
+        if (sy.sh && setSig() !== sy.sh && tOf(S.settings) <= (sy.last || 0)) S.settings._t = Date.now();
+        const tok = await syToken();
+        const rows = await sbCall('/rest/v1/ironclad_data?select=data', null, { tok });
+        if (!Array.isArray(rows)) throw new Error('offline'); /* never treat a bad answer as an empty cloud */
+        let r = rows?.[0]?.data;
+        if (isObj(r)) {
+          r = clone(r);
+          r.active = null;
+          cleanData(r);
+        }
+        const first = !sy.last;
+        const ch = isObj(r) ? syMerge(r, first) : false;
+        const out = syPayload();
+        if (!isObj(r) || sySig(out) !== sySig(r))
+          await sbCall(
+            '/rest/v1/ironclad_data?on_conflict=user_id',
+            { user_id: sy.uid, data: out, updated_at: new Date().toISOString() },
+            { tok, prefer: 'resolution=merge-duplicates,return=minimal' }
+          );
+        sy.last = Date.now();
+        sy.sh = setSig();
+        delete sy.err;
+        sySave();
+        if (ch) {
+          flushSave();
+          buildEx();
+          applySkin();
+          if (!kf) render();
+        } else if (tab === 'setup' && !kf) render();
+        if (manual) toast('Synced');
+      } catch (e) {
+        sy.err = e.status ? e.message : 'offline';
+        sySave();
+        if (manual) toast(sy.out ? 'Sign in again to sync' : 'Couldn’t sync right now. It will try again.');
+        if (tab === 'setup' && !kf) render();
+      } finally {
+        syBusy = null;
+        if (syAgain) {
+          syAgain = false;
+          syncSoon(1000);
+        }
+      }
+    })();
+    return syBusy;
+  }
+  /* called after every save: waits for a quiet moment so a run of quick taps becomes one upload */
+  function syncSoon(ms = 4000) {
+    if (!signedIn()) return;
+    clearTimeout(syT);
+    syT = setTimeout(syncNow, ms);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && signedIn() && Date.now() - (sy.last || 0) > 20e3) syncNow();
+  });
+  window.addEventListener('online', () => syncNow());
+  function vSync() {
+    if (!syOn()) return '';
+    let b;
+    if (signedIn())
+      b = `<div class="row"><div class="grow"><b>On</b><div class="sm mute">Signed in as ${esc(sy.email || '')}. ${
+        sy.err
+          ? 'Last try failed' + (sy.err === 'offline' ? ' (no connection)' : '') + '. It will try again.'
+          : sy.last
+            ? 'Last synced ' +
+              new Date(sy.last).toLocaleString([], {
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit'
+              }) +
+              '.'
+            : 'Not synced yet.'
+      }</div></div></div><div class="row" style="margin-top:10px"><button class="btn sm pri" data-act="syNow">Sync now</button><button class="btn sm" data-act="syOut">Sign out</button></div>`;
+    else if (syStep === 'code')
+      b = `<p class="sm">We emailed a code to <b>${esc(sy.pend)}</b>. Enter it here.</p><input id="syc" inputmode="numeric" autocomplete="one-time-code" placeholder="Code" maxlength="10"><div class="row" style="margin-top:10px"><button class="btn sm pri" data-act="syVerify">Sign in</button><button class="btn sm" data-act="sySend" data-again="1">Send a new code</button><button class="btn sm ghost" data-act="syBack">Use another email</button></div>`;
+    else
+      b = `<p class="sm">${sy.out ? 'Your sign-in ended. Sign in again to keep syncing. ' : ''}Sign in with your email to keep your log the same on all your devices. Your log stays on this phone too, and a workout in progress stays on the phone you started it on.</p><input id="sye" type="email" autocomplete="email" placeholder="you@example.com" value="${esc(sy.email || '')}"><div><button class="btn sm pri" data-act="sySend" style="margin-top:10px">Email me a code</button></div>`;
+    return `<h2>Sync across devices</h2><div class="card">${b}${syMsg ? `<p class="sm red" style="margin:8px 0 0">${esc(syMsg)}</p>` : ''}</div>`;
+  }
+  Object.assign(ACT, {
+    sySend: async b => {
+      const email = b.dataset.again ? sy.pend : ($('#sye')?.value || '').trim().toLowerCase();
+      if (!/^\S+@\S+\.\S+$/.test(email || '')) return toast('Enter your email');
+      syMsg = '';
+      try {
+        await sbCall('/auth/v1/otp', { email, create_user: true });
+        sy.pend = email;
+        sySave();
+        syStep = 'code';
+        toast('Code sent. Check your email.');
+      } catch (e) {
+        syMsg =
+          e.status === 429
+            ? 'Too many codes asked for. Wait a few minutes and try again.'
+            : e.status
+              ? 'Couldn’t send the code: ' + e.message
+              : 'No connection. Try again when you’re online.';
+      }
+      render();
+    },
+    syVerify: async () => {
+      const token = ($('#syc')?.value || '').replace(/\s/g, '');
+      if (!token) return toast('Enter the code from the email');
+      syMsg = '';
+      try {
+        const j = await sbCall('/auth/v1/verify', { type: 'email', email: sy.pend, token });
+        sy = { last: 0 };
+        keepTokens(j);
+        syStep = '';
+        render();
+        await syncNow();
+        toast(sy.err ? 'Signed in. Sync will finish when you’re online.' : 'Signed in. Your log is synced.');
+      } catch (e) {
+        syMsg = e.status
+          ? 'That code didn’t work. Check it, or send a new one.'
+          : 'No connection. Try again when you’re online.';
+      }
+      render();
+    },
+    syBack: () => {
+      syStep = '';
+      delete sy.pend;
+      sySave();
+      syMsg = '';
+      render();
+    },
+    syNow: () => syncNow(true),
+    syOut: () => {
+      sy = { email: sy.email };
+      sySave();
+      render();
+      toast('Signed out. Your log stays on this phone.');
+    }
+  });
   function applySkin() {
     const t = S.settings.theme,
       v =
@@ -3362,6 +3662,7 @@
   applySkin();
   render();
   bkCheck();
+  syncNow();
   if (loadProblem)
     toast('Part of your saved log couldn’t be read. If anything is missing, restore your latest backup in Setup.');
   try {
