@@ -283,7 +283,7 @@
       'abs',
       'Abs',
       'abs',
-      ['Ab Crunch Machine', 'Decline Sit-up*', 'Cable Crunch', 'Crunches', 'Hanging Leg Raise'],
+      ['Ab Crunch Machine', 'Ab Coaster', 'Decline Sit-up*', 'Cable Crunch', 'Crunches', 'Hanging Leg Raise'],
       ['Oblique Rotation Machine', 'Cable Woodchopper', 'Side Plank']
     ],
     ['lowback', 'Lower back', 'lowerback', ['Back Extension Machine', '45-Degree Back Extension'], []]
@@ -409,7 +409,8 @@
       'Dec 19, 2026',
       [
         'Movements set to "Ask me each time" keep asking. Finishing a workout no longer locks in the lift you picked.',
-        'The lift count next to each movement in Add exercise now matches the list you see.'
+        'The lift count next to each movement in Add exercise now matches the list you see.',
+        'New lift: Ab Coaster, under Abs.'
       ]
     ],
     [
