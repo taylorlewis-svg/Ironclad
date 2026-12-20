@@ -405,6 +405,14 @@
   /* patch notes, newest first: [version, date, changes] */
   const PATCH = [
     [
+      '1.3',
+      'Dec 19, 2026',
+      [
+        'Movements set to "Ask me each time" keep asking. Finishing a workout no longer locks in the lift you picked.',
+        'The lift count next to each movement in Add exercise now matches the list you see.'
+      ]
+    ],
+    [
       '1.2',
       'Dec 17, 2026',
       [
@@ -499,7 +507,7 @@
   ];
   const BENCH = 'barbell-bench-press',
     SQUAT = 'barbell-back-squat',
-    VER = '1.2'; /* also shown in the header (set below) and in sw.js's cache name */
+    VER = '1.3'; /* also shown in the header (set below) and in sw.js's cache name */
 
   /* ---------- state ---------- */
   /* Everything is saved as JSON under one localStorage key:
@@ -1337,7 +1345,7 @@
       other = Object.keys(PAT).filter(p => !dp.includes(p) && !near.includes(p));
     const rl = regs.size === 1 ? (regs.has('lower') ? 'lower body' : 'upper body') : 'this day';
     const row = p =>
-      `<button class="li chev" data-act="pickPat" data-p="${p}"><div class="grow"><div class="t1">${esc(PAT[p].n)}</div><div class="t2">${MUS[PAT[p].mu]} · ${allIn(p).length} lifts</div></div></button>`;
+      `<button class="li chev" data-act="pickPat" data-p="${p}"><div class="grow"><div class="t1">${esc(PAT[p].n)}</div><div class="t2">${MUS[PAT[p].mu]} · ${allP(p).length} lifts</div></div></button>`;
     const sec = (t, l) => (l.length ? `<p class="sm mute">${t}</p><div class="list">${l.map(row).join('')}</div>` : '');
     sheet(
       shd(swapIdx != null ? 'Change lift' : 'Add exercise') +
@@ -1461,7 +1469,8 @@
       const dd = S.settings.days[A.day];
       if (dd) {
         for (const e of A.ex)
-          if (e.slot != null && e.id && dd.p[e.slot] === EX[e.id]?.pat && e.sets.some(x => rr(x) > 0))
+          /* a slot set to "Ask me each time" (empty) stays that way; a slot with a set lift follows a swap */
+          if (e.slot != null && e.id && dd.x[e.slot] && dd.p[e.slot] === EX[e.id]?.pat && e.sets.some(x => rr(x) > 0))
             dd.x[e.slot] = e.id;
         saveSettings();
       }
