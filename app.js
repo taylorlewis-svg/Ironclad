@@ -122,13 +122,7 @@
         'Close-Grip Bench Press'
       ]
     ],
-    [
-      'fly',
-      'Chest fly',
-      'chest',
-      ['Pec Deck', 'Cable Fly', 'Incline Cable Fly', 'Dumbbell Fly'],
-      ['Low-to-High Cable Fly']
-    ],
+    ['fly', 'Chest fly', 'chest', ['Pec Deck', 'Cable Fly', 'Incline Cable Fly', 'Dumbbell Fly'], []],
     [
       'dip',
       'Finisher',
@@ -309,6 +303,11 @@
   const regionOf = p => (LOWER.has(p) ? 'lower' : UPPER.has(p) ? 'upper' : 'core');
   /* dips (any lift with "dip" in its name) count toward triceps, whatever pattern they sit in */
   const isDip = n => /\bdips?\b/i.test(n);
+  /* RDLs (any lift with "RDL" or "Romanian" in its name) also count toward lower back */
+  const isRdl = n => /\bRDL\b|romanian/i.test(n);
+  /* retired lift ids and the lift they were folded into; old workouts, day slots and notes move over on load */
+  const MERGED = { 'low-to-high-cable-fly': 'incline-cable-fly' };
+  const mergedId = id => MERGED[id] || id;
   const PAT = {},
     EXB = {};
   for (const [id, n, mu, mine, more, mu2] of PATS) {
@@ -318,7 +317,15 @@
         if (bw) x = x.slice(0, -1);
         const [nm, old] = x.split('=');
         const eid = old || slug(nm);
-        if (!EXB[eid]) EXB[eid] = { id: eid, n: nm, pat: id, mu: isDip(nm) ? 'triceps' : mu, mu2, bw };
+        if (!EXB[eid])
+          EXB[eid] = {
+            id: eid,
+            n: nm,
+            pat: id,
+            mu: isDip(nm) ? 'triceps' : mu,
+            mu2: isRdl(nm) ? 'lowerback' : mu2,
+            bw
+          };
         return eid;
       });
     PAT[id] = { id, n, mu, l: ids(mine), more: ids(more) };
@@ -410,7 +417,9 @@
       [
         'Movements set to "Ask me each time" keep asking. Finishing a workout no longer locks in the lift you picked.',
         'The lift count next to each movement in Add exercise now matches the list you see.',
-        'New lift: Ab Coaster, under Abs.'
+        'New lift: Ab Coaster, under Abs.',
+        'RDLs (Romanian Deadlift, Machine RDL, Dumbbell RDL) also count toward lower back volume.',
+        'Low-to-High Cable Fly is folded into Incline Cable Fly. Any sets you logged as Low-to-High now show under Incline Cable Fly.'
       ]
     ],
     [
@@ -559,6 +568,7 @@
     for (const k in s.targets) if (!Array.isArray(s.targets[k]) || s.targets[k].length !== 2) delete s.targets[k];
     s.custom = s.custom.filter(c => isObj(c) && c.id);
     s.tested = s.tested.filter(isObj);
+    for (const t of s.tested) t.ex = mergedId(t.ex);
     for (const k in TARGETS0) if (!s.targets[k]) s.targets[k] = [...TARGETS0[k]];
     if ((s.v || 0) < 3) {
       for (const k in DAYS0) s.days[k] = clone(DAYS0[k]);
@@ -575,6 +585,12 @@
       d.x = arr(d.x);
       while (d.x.length < d.p.length) d.x.push('');
     }
+    for (const k in s.days) s.days[k].x = s.days[k].x.map(mergedId);
+    for (const [from, to] of Object.entries(MERGED)) {
+      if (s.notes[from]) s.notes[to] = s.notes[to] ? s.notes[to] + '\n' + s.notes[from] : s.notes[from];
+      for (const k of ['up', 'uni']) if (s[k][from] != null && s[k][to] == null) s[k][to] = s[k][from];
+      for (const k of ['notes', 'up', 'uni']) delete s[k][from];
+    }
     if (!s.days.rest) s.days.rest = { n: 'Rest', p: [], x: [] };
     for (const i in s.week) if (!s.days[s.week[i]]) s.week[i] = 'rest';
     s.theme = s.theme || 'auto';
@@ -582,6 +598,7 @@
     if (!Array.isArray(s.rot)) s.rot = ['push', 'pull', 'legs'].filter(k => s.days[k]);
     s.rot = s.rot.filter(k => typeof k === 'string');
     if (!Array.isArray(s.mx) || !s.mx.length) s.mx = [BENCH, SQUAT];
+    s.mx = [...new Set(s.mx.map(mergedId))];
     for (const k of ['bkLast', 'bkAt']) if (typeof s[k] !== 'string') s[k] = d0[k];
     return s;
   }
@@ -610,6 +627,8 @@
       lost++;
     }
     if (j.active) j.active.ex = cleanEx(j.active.ex, false);
+    for (const w of [...j.workouts, ...(j.active ? [j.active] : [])])
+      for (const e of w.ex) if (e.id) e.id = mergedId(e.id);
     return lost;
   }
   let S = blank(),
@@ -642,7 +661,7 @@
         n: c.n,
         pat: c.pat,
         mu: isDip(c.n) ? 'triceps' : PAT[c.pat]?.mu || 'chest',
-        mu2: PAT[c.pat]?.mu2,
+        mu2: isRdl(c.n) ? 'lowerback' : PAT[c.pat]?.mu2,
         bw: !!c.bw,
         custom: 1
       };
