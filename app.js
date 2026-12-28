@@ -412,6 +412,15 @@
   /* patch notes, newest first: [version, date, changes] */
   const PATCH = [
     [
+      '1.4',
+      'Dec 27, 2026',
+      [
+        'Gyms: add yours in Setup, then pick one at the top of a workout. History shows where each workout took place. It is only a label, so hints, PRs, stats and your lift lists stay the same.',
+        'Move-up suggestions: when every working set of a lift hits 10 or more reps at the same weight, the anvil turns on by itself and that lift says to move up next session. Unilateral lifts need 10 on both sides. Tap the anvil to turn it off or on yourself.',
+        'The move-up flag follows the mode you log in, so a both-sides session no longer flags a unilateral one.'
+      ]
+    ],
+    [
       '1.3',
       'Dec 19, 2026',
       [
@@ -517,11 +526,11 @@
   ];
   const BENCH = 'barbell-bench-press',
     SQUAT = 'barbell-back-squat',
-    VER = '1.3'; /* also shown in the header (set below) and in sw.js's cache name */
+    VER = '1.4'; /* also shown in the header (set below) and in sw.js's cache name */
 
   /* ---------- state ---------- */
   /* Everything is saved as JSON under one localStorage key:
-     S = {settings, workouts:[{id,date,day,free,name,ts,ex:[{id,sets:[{w,r,wu,l?}],uni?,up?}]}], cardio:[...], bw:{list:[{d,w}]}, active, activeT}
+     S = {settings, workouts:[{id,date,day,free,name,ts,gym?,ex:[{id,sets:[{w,r,wu,l?}],uni?,up?}]}], cardio:[...], bw:{list:[{d,w}]}, active, activeT}
      Weights are always stored in lb. Old saves are upgraded in fillSettings, so never rename a stored field. */
   const LS = 'ironclad.v1';
   const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -547,8 +556,8 @@
       tested: [],
       mode: 'week',
       rot: ['push', 'pull', 'legs'],
-      up: {},
       uni: {},
+      gyms: [] /* [{id, n, off?}]; off = removed from the picker, kept so old workouts still show its name */,
       mx: [BENCH, SQUAT],
       bkLast: bkCycle(today()) /* start of the last backup-reminder period already handled */,
       bkAt: '' /* date of the last saved or copied backup */,
@@ -560,14 +569,15 @@
       d0 = blankSettings();
     s = Object.assign(b, isObj(s) ? s : {});
     /* repair wrong types first, so a damaged save or backup can't break the app; good values pass through untouched */
-    for (const k of ['shifts', 'skips', 'custom', 'tested']) if (!Array.isArray(s[k])) s[k] = d0[k];
-    for (const k of ['days', 'targets', 'notes', 'up', 'uni']) if (!isObj(s[k])) s[k] = d0[k];
+    for (const k of ['shifts', 'skips', 'custom', 'tested', 'gyms']) if (!Array.isArray(s[k])) s[k] = d0[k];
+    for (const k of ['days', 'targets', 'notes', 'uni']) if (!isObj(s[k])) s[k] = d0[k];
     if (!Array.isArray(s.week) || s.week.length !== 7) s.week = d0.week;
     if (!isObj(s.rest)) s.rest = null;
     for (const k in s.days) if (!isObj(s.days[k])) delete s.days[k];
     for (const k in s.targets) if (!Array.isArray(s.targets[k]) || s.targets[k].length !== 2) delete s.targets[k];
     s.custom = s.custom.filter(c => isObj(c) && c.id);
     s.tested = s.tested.filter(isObj);
+    s.gyms = s.gyms.filter(g => isObj(g) && g.id && typeof g.n === 'string');
     for (const t of s.tested) t.ex = mergedId(t.ex);
     for (const k in TARGETS0) if (!s.targets[k]) s.targets[k] = [...TARGETS0[k]];
     if ((s.v || 0) < 3) {
@@ -588,8 +598,8 @@
     for (const k in s.days) s.days[k].x = s.days[k].x.map(mergedId);
     for (const [from, to] of Object.entries(MERGED)) {
       if (s.notes[from]) s.notes[to] = s.notes[to] ? s.notes[to] + '\n' + s.notes[from] : s.notes[from];
-      for (const k of ['up', 'uni']) if (s[k][from] != null && s[k][to] == null) s[k][to] = s[k][from];
-      for (const k of ['notes', 'up', 'uni']) delete s[k][from];
+      if (s.uni[from] != null && s.uni[to] == null) s.uni[to] = s.uni[from];
+      for (const k of ['notes', 'uni']) delete s[k][from];
     }
     if (!s.days.rest) s.days.rest = { n: 'Rest', p: [], x: [] };
     for (const i in s.week) if (!s.days[s.week[i]]) s.week[i] = 'rest';
@@ -868,6 +878,16 @@
       }
     }
     return ev.reverse().slice(0, n);
+  }
+  /* gyms are only a label on the workout: nothing else reads them */
+  const gymName = w => (w.gym && S.settings.gyms.find(g => g.id === w.gym)?.n) || '';
+  const gymTxt = w => (gymName(w) ? ' · ' + esc(gymName(w)) : '');
+  const gymsOn = () => S.settings.gyms.filter(g => !g.off);
+  /* a new workout starts at the gym you used last (or your only gym) */
+  function lastGym() {
+    const on = gymsOn(),
+      id = sortedW().find(w => w.gym)?.gym;
+    return id ? on.find(g => g.id === id)?.id || '' : on.length === 1 ? on[0].id : '';
   }
   const wSets = w => w.ex.reduce((a, e) => a + work(e.sets).length, 0);
   const wVol = w => w.ex.reduce((a, e) => a + work(e.sets).reduce((b, s) => b + ld(e.id, s, w.date) * rv(s), 0), 0);
@@ -1212,7 +1232,7 @@
     `<button class="li" data-act="openEx" data-ex="${esc(p.ex)}" data-u="${p.u ? 1 : 0}"><div class="grow"><div class="t1">${esc(exName(p.ex))}${p.u ? ' <span class="sm mute">· unilateral</span>' : ''}</div><div class="t2">${p.k}: ${esc(p.t)}</div></div><div class="r t2">${p.d ? sdate(p.d) : ''}</div></button>`;
   const wRow = w => {
     const n = prsOf(w).length;
-    return `<button class="li chev" data-act="openW" data-id="${esc(w.id)}"><div class="grow"><div class="t1">${esc(w.name)}${n ? `<span class="pr">${n} PR</span>` : ''}</div><div class="t2">${fdate(w.date)} · ${w.ex.length} lift${w.ex.length === 1 ? '' : 's'} · ${wSets(w)} sets · ${fint(toU(wVol(w)))} ${U()}</div></div></button>`;
+    return `<button class="li chev" data-act="openW" data-id="${esc(w.id)}"><div class="grow"><div class="t1">${esc(w.name)}${n ? `<span class="pr">${n} PR</span>` : ''}</div><div class="t2">${fdate(w.date)} · ${w.ex.length} lift${w.ex.length === 1 ? '' : 's'} · ${wSets(w)} sets · ${fint(toU(wVol(w)))} ${U()}${gymTxt(w)}</div></div></button>`;
   };
   const cRow = c =>
     `<button class="li" data-act="openC" data-id="${esc(c.id)}"><div class="grow"><div class="t1">${esc(CA[c.act]?.n || c.act)}</div><div class="t2">${fdate(c.date)} · ${c.min ? c.min + ' min' : ''}${c.dist ? ' · ' + fdist(c.dist) + ' ' + dU() : ''}${c.note ? ' · ' + esc(c.note) : ''}</div></div><div class="r t2">Cardio</div></button>`;
@@ -1237,6 +1257,9 @@
     }
     const A = S.active;
     let h = `<div class="row" style="margin:4px 0 10px"><div class="grow"><h2 style="margin:0">${esc(A.name)}</h2><div class="sm mute">${A.edit ? 'Editing a saved workout' : A.free ? 'Freestyle' : 'Split day'}</div></div><input type="date" data-in="adate" value="${A.date}" style="width:auto;max-width:170px" aria-label="Workout date"></div>`;
+    const gs = S.settings.gyms.filter(g => !g.off || g.id === A.gym);
+    if (gs.length)
+      h += `<div class="gym"><label for="gy">Gym</label><select id="gy" data-in="gym"><option value="">Not set</option>${gs.map(g => `<option value="${esc(g.id)}" ${g.id === A.gym ? 'selected' : ''}>${esc(g.n)}</option>`).join('')}</select></div>`;
     if (!A.ex.length)
       h += `<div class="card empty">Tap <b>Add exercise</b>, pick a movement pattern, then the lift.</div>`;
     else if (!A.free && !A.edit)
@@ -1294,13 +1317,15 @@
       pb = priorBest(tk(e.id, !!e.uni), A),
       pj = prSet(e, pb),
       note = S.settings.notes[e.id],
-      fl = flagOn(e.id, A),
+      fl = flagOn(e, A),
+      up = upState(A, e.id, !!e.uni),
       uni = !!e.uni,
       u = uni ? ' u' : '';
-    let h = `<div class="ex dr" data-i="${i}"><div class="exh">${GRIP('ex')}<div class="grow"><div class="exn">${esc(ex.n)}</div><div class="sm mute">${esc(PAT[ex.pat]?.n || '')} · ${MUS[ex.mu] || ''}${uni ? ' · Unilateral' : ''}</div></div><div class="row" style="flex-wrap:nowrap;gap:6px"><button class="anv ${e.up ? 'on' : ''}" data-act="upT" data-i="${i}" aria-pressed="${!!e.up}" aria-label="Move up in weight next time" title="Move up in weight next time">${ANV}</button><button class="btn sm" data-act="swapEx" data-i="${i}">Change</button><button class="btn sm ghost" data-act="exMenu" data-i="${i}" aria-label="Exercise options">•••</button></div></div>`;
+    let h = `<div class="ex dr" data-i="${i}"><div class="exh">${GRIP('ex')}<div class="grow"><div class="exn">${esc(ex.n)}</div><div class="sm mute">${esc(PAT[ex.pat]?.n || '')} · ${MUS[ex.mu] || ''}${uni ? ' · Unilateral' : ''}</div></div><div class="row" style="flex-wrap:nowrap;gap:6px"><button class="anv ${up ? 'on' : ''}" data-act="upT" data-i="${i}" aria-pressed="${!!up}" aria-label="Move up in weight next time" title="Move up in weight next time">${ANV}</button><button class="btn sm" data-act="swapEx" data-i="${i}">Change</button><button class="btn sm ghost" data-act="exMenu" data-i="${i}" aria-label="Exercise options">•••</button></div></div>`;
     if (fl)
-      h += `<div class="upf">${ANV}<div><b>Move up in weight</b><br><span>You flagged this last session.</span></div></div>`;
-    if (e.up) h += `<p class="sm red" style="margin:6px 0 0">Flagged: you'll be told to move up next time.</p>`;
+      h += `<div class="upf">${ANV}<div><b>Move up in weight</b><br><span>${fl.by === 'auto' ? `Every set hit ${UP_REPS}+ reps at ${upWeight(e.id, fl.sets)} last session.` : 'You flagged this last session.'}</span></div></div>`;
+    if (up)
+      h += `<p class="sm red" style="margin:6px 0 0">${up === 'auto' ? `${UP_REPS}+ reps on every set` : 'Flagged'}: you'll be told to move up next time.</p>`;
     h += ls
       ? `<div class="last">Last · ${sdate(ls.w.date)}: <b>${ls.sets.map(s => fs(e.id, s)).join(', ')}</b></div>`
       : lo
@@ -1344,6 +1369,7 @@
             })
           : [];
     S.active = { id: uid(), date: today(), day, free: !!free, name: name || dayName(day), ex, ts: Date.now() };
+    if (gymsOn().length) S.active.gym = lastGym();
     saveActive();
     closeSheet();
     go('workout');
@@ -1421,6 +1447,7 @@
       const e = A.ex[si];
       e.uni = uniPref(id);
       delete e.prc;
+      if (e.id !== id) delete e.up;
       if (!e.id || !e.sets.some(x => x.r || x.w || x.l)) e.sets = mkSets(id);
       else
         for (const x of e.sets) {
@@ -1460,23 +1487,51 @@
             })
         };
         if (e.uni) o.uni = 1;
-        if (e.up) o.up = 1;
+        if (e.up != null) o.up = e.up ? 1 : 0;
         return o;
       })
       .filter(e => e.sets.length);
     delete w.edit;
+    if (!w.gym) delete w.gym;
     return w;
   }
-  /* "move up" flag: shows only in the first session of that lift after the workout that flagged it. It is worked
-     out from history, so a later session of the lift (or an edit of an old workout) can never leave it stuck on. */
-  const wKey = w => (w.date || '') + '|' + String(w.ts || 0).padStart(15, '0');
-  function flagOn(id, A) {
-    const f = S.settings.up[id];
-    if (!f || A.edit || f === A.id) return false;
-    const fw = S.workouts.find(w => w.id === f);
-    if (!fw) return false;
-    const k = wKey(fw);
-    return !S.workouts.some(w => w.id !== f && w.id !== A.id && wKey(w) > k && w.ex.some(x => x.id === id));
+  /* "Move up" flag. A lift earns it when every working set hits UP_REPS+ reps (on both sides if unilateral) at one
+     weight. Tapping the anvil overrides that either way, saved as up: 1 or 0 on the logged lift. */
+  const UP_REPS = 10;
+  function earnedUp(sets, live) {
+    const ws = sets.filter(s => !s.wu && (live || rr(s) > 0));
+    return (
+      ws.length > 0 &&
+      ws.every(
+        s =>
+          (s.r || 0) >= UP_REPS &&
+          (s.l === undefined || (s.l || 0) >= UP_REPS) &&
+          Math.abs((s.w || 0) - (ws[0].w || 0)) < 0.05
+      )
+    );
+  }
+  const upWeight = (id, sets) => {
+    const w = work(sets)[0]?.w;
+    return isBW(id) ? (w ? fws(id, w) + ' ' + U() : 'body weight') : fwu(w || 0);
+  };
+  const upEntries = (w, id, u) => w.ex.filter(e => e.id === id && isUniE(e) === u);
+  /* '' | 'auto' | 'you'. In the workout in progress, sets you haven't filled in yet hold the automatic flag back. */
+  function upState(w, id, u) {
+    const es = upEntries(w, id, u),
+      own = es.filter(e => e.up != null);
+    if (own.length) return own.some(e => e.up) ? 'you' : '';
+    return earnedUp(
+      es.flatMap(e => e.sets),
+      w === S.active
+    )
+      ? 'auto'
+      : '';
+  }
+  /* should this lift say "move up" now? Read from its latest session in the same mode, so it can never get stuck on. */
+  function flagOn(e, A) {
+    const h = !A.edit && hist(tk(e.id, !!e.uni), A.id)[0];
+    const by = h ? upState(h.w, e.id, !!e.uni) : '';
+    return by ? { by, sets: h.sets } : null;
   }
   function finish() {
     const A = S.active,
@@ -1495,17 +1550,6 @@
         saveSettings();
       }
     }
-    {
-      const up = S.settings.up;
-      for (const e of w.ex) {
-        if (e.up) {
-          /* re-saving an old flagged workout must not replace a newer flag */
-          const cur = up[e.id] && S.workouts.find(o => o.id === up[e.id]);
-          if (!cur || cur.id === w.id || wKey(cur) <= wKey({ ...w, ts: w.ts || Date.now() })) up[e.id] = w.id;
-        } else if (up[e.id] === w.id || (!A.edit && up[e.id])) delete up[e.id];
-      }
-      saveSettings();
-    }
     const ex = S.workouts.findIndex(o => o.id === w.id);
     w.ts = w.ts || Date.now();
     if (ex >= 0) S.workouts[ex] = w;
@@ -1517,9 +1561,9 @@
     go('home');
     sheet(
       shd(A.edit ? 'Workout updated' : 'Workout complete') +
-        `<p class="mute" style="margin:0">${esc(w.name)} · ${fdate(w.date)}</p><div class="stats"><div class="stat"><b>${wSets(w)}</b><span>working sets</span></div><div class="stat"><b>${fint(toU(wVol(w)))}</b><span>volume, ${U()}</span></div><div class="stat"><b>${prs.length}</b><span>PRs</span></div></div>` +
+        `<p class="mute" style="margin:0">${esc(w.name)} · ${fdate(w.date)}${gymTxt(w)}</p><div class="stats"><div class="stat"><b>${wSets(w)}</b><span>working sets</span></div><div class="stat"><b>${fint(toU(wVol(w)))}</b><span>volume, ${U()}</span></div><div class="stat"><b>${prs.length}</b><span>PRs</span></div></div>` +
         (prs.length ? `<h3>PRs hit</h3><div class="list">${prs.map(prRow).join('')}</div>` : '') +
-        `<h3>Lifts</h3><table class="t">${w.ex.map(e => `<tr><td>${esc(exName(e.id))}${e.up ? ' <span class="ia" title="Move up next time">' + ANV + '</span>' : ''}</td><td class="n">${e.sets.map(s => fs(e.id, s)).join(', ')}</td></tr>`).join('')}</table><p class="sm mute" style="margin-top:10px">Volume is weight × reps over working sets. Warm-ups don't count toward sets, volume or PRs.</p><button class="btn pri full" data-act="close" style="margin-top:8px">Done</button>`
+        `<h3>Lifts</h3><table class="t">${w.ex.map(e => `<tr><td>${esc(exName(e.id))}${upState(w, e.id, isUniE(e)) ? ' <span class="ia" title="Move up next time">' + ANV + '</span>' : ''}</td><td class="n">${e.sets.map(s => fs(e.id, s)).join(', ')}</td></tr>`).join('')}</table><p class="sm mute" style="margin-top:10px">Volume is weight × reps over working sets. Warm-ups don't count toward sets, volume or PRs.</p><button class="btn pri full" data-act="close" style="margin-top:8px">Done</button>`
     );
   }
 
@@ -1612,7 +1656,7 @@
       left = [...prs];
     sheet(
       shd(esc(w.name)) +
-        `<p class="mute" style="margin:0">${fdate(w.date)}${w.free ? ' · Freestyle' : ''}</p><div class="stats"><div class="stat"><b>${wSets(w)}</b><span>working sets</span></div><div class="stat"><b>${fint(toU(wVol(w)))}</b><span>volume, ${U()}</span></div><div class="stat"><b>${prs.length}</b><span>PRs</span></div></div>` +
+        `<p class="mute" style="margin:0">${fdate(w.date)}${w.free ? ' · Freestyle' : ''}${gymTxt(w)}</p><div class="stats"><div class="stat"><b>${wSets(w)}</b><span>working sets</span></div><div class="stat"><b>${fint(toU(wVol(w)))}</b><span>volume, ${U()}</span></div><div class="stat"><b>${prs.length}</b><span>PRs</span></div></div>` +
         `<div class="list">${w.ex.map(e => liftRow(e, left)).join('')}</div>
  <div class="grid2"><button class="btn" data-act="delW" data-id="${esc(id)}">Delete</button><button class="btn" data-act="editW" data-id="${esc(id)}">Edit</button></div>`
     );
@@ -1683,7 +1727,7 @@
           : '') +
         `<p class="note" data-act="note" data-ex="${esc(id)}">${note ? 'Note: ' + esc(note) : '+ Add a note'}</p>` +
         (shown.length
-          ? `<table class="t">${shown.map(h => `<tr><td>${sdate(h.w.date)}<div class="sm mute">${esc(h.w.name)}</div></td><td class="n">${h.sets.map(s => fs(id, s)).join('<br>')}</td></tr>`).join('')}</table>`
+          ? `<table class="t">${shown.map(h => `<tr><td>${sdate(h.w.date)}<div class="sm mute">${esc(h.w.name)}${gymTxt(h.w)}</div></td><td class="n">${h.sets.map(s => fs(id, s)).join('<br>')}</td></tr>`).join('')}</table>`
           : '<p class="empty">Not logged yet.</p>') +
         (!all && l.length > 5
           ? `<button class="btn full" data-act="openExAll" data-ex="${esc(id)}" data-u="${u ? 1 : 0}" style="margin-top:10px">Show all ${l.length} sessions</button>`
@@ -1827,7 +1871,9 @@
         : `<p class="sm mute">Exercises you add while picking a lift show up here.</p>`);
     h += `<h2>Share my setup</h2><div class="card"><p class="sm">A code with your split mode, schedule, split days, default lifts and your own exercises. No workouts or history. Send it to a friend, or paste one to use their setup.</p><div class="row"><button class="btn sm pri" data-act="shareSetup">Share my code</button><button class="btn sm" data-act="useSetup">Use a code</button></div></div>`;
     h += `<div class="grp">Training</div>`;
-    h += `<h2 class="g1">Weekly set targets</h2><div class="card"><div class="tw sm mute"><span>Muscle</span><span>Min</span><span>Max</span></div>${Object.keys(
+    const gyms = gymsOn();
+    h += `<h2 class="g1">Gyms</h2><p class="sm mute">Pick one at the top of a workout to remember where it took place. It doesn't change your lifts, hints or stats.</p>${gyms.length ? `<div class="list">${gyms.map(g => `<button class="li chev" data-act="editGym" data-id="${esc(g.id)}"><div class="grow t1">${esc(g.n)}</div></button>`).join('')}</div>` : ''}<button class="btn sm" data-act="editGym">+ Add a gym</button>`;
+    h += `<h2>Weekly set targets</h2><div class="card"><div class="tw sm mute"><span>Muscle</span><span>Min</span><span>Max</span></div>${Object.keys(
       MUS
     )
       .map(
@@ -2370,7 +2416,9 @@
         'Volume (' + u + ')'
       ]
     ];
-    const sess = [['Date', 'Workout', 'Split day', 'Freestyle', 'Lifts', 'Working sets', 'Volume (' + u + ')', 'PRs']];
+    const sess = [
+      ['Date', 'Workout', 'Split day', 'Freestyle', 'Lifts', 'Working sets', 'Volume (' + u + ')', 'PRs', 'Gym']
+    ];
     for (const w of ws) {
       const prs = prsOf(w);
       sess.push([
@@ -2381,7 +2429,8 @@
         w.ex.length,
         wSets(w),
         Math.round(toU(wVol(w))),
-        prs.map(p => exName(p.ex) + ': ' + p.k + ' ' + p.t).join('; ')
+        prs.map(p => exName(p.ex) + ': ' + p.k + ' ' + p.t).join('; '),
+        gymName(w)
       ]);
       for (const e of w.ex) {
         let n = 0;
@@ -2474,7 +2523,7 @@
     const wb = XLSX.utils.book_new();
     for (const [name, rows, wd] of [
       ['Sets', sets, [11, 16, 10, 30, 18, 12, 5, 8, 10, 10, 6, 14, 12, 12]],
-      ['Workouts', sess, [11, 16, 10, 9, 6, 12, 12, 60]],
+      ['Workouts', sess, [11, 16, 10, 9, 6, 12, 12, 60, 20]],
       ['Lift bests', bests, [30, 18, 12, 9, 12, 12, 14, 14, 14, 12, 12, 40]],
       ['Weekly sets', vol, [13, ...mk.map(() => 11)]],
       ['Body weight', bw, [11, 16]],
@@ -2772,11 +2821,13 @@
       );
     },
     upT: b => {
-      const e = S.active.ex[+b.dataset.i];
-      e.up = !e.up;
+      const A = S.active,
+        e = A.ex[+b.dataset.i],
+        on = !upState(A, e.id, !!e.uni);
+      for (const x of upEntries(A, e.id, !!e.uni)) x.up = on;
       saveActive();
       render();
-      if (e.up) toast('Flagged. Next time this lift says move up in weight.');
+      if (on) toast('Flagged. Next time this lift says move up in weight.');
     },
     kp: b => {
       if (!S.active) return;
@@ -3184,6 +3235,50 @@
       closeSheet();
       render();
     },
+    editGym: b => {
+      const g = S.settings.gyms.find(x => x.id === b.dataset.id),
+        id = g ? ` data-id="${esc(g.id)}"` : '';
+      sheet(
+        shd(g ? 'Edit gym' : 'Add a gym') +
+          `<label class="f" for="gn">Name</label><input id="gn" maxlength="40" placeholder="e.g. Campus rec" value="${esc(g?.n || '')}"><div class="grid2" style="margin-top:12px">${g ? `<button class="btn" data-act="delGym"${id}>Remove</button>` : '<button class="btn" data-act="close">Cancel</button>'}<button class="btn pri" data-act="saveGym"${id}>Save</button></div>`
+      );
+    },
+    saveGym: b => {
+      const n = $('#gn').value.trim(),
+        gs = S.settings.gyms,
+        g = gs.find(x => x.id === b.dataset.id),
+        same = gs.find(x => x !== g && x.n.toLowerCase() === n.toLowerCase());
+      if (!n) {
+        toast('Enter a name');
+        return;
+      }
+      if (same && (g || !same.off)) {
+        toast(
+          same.off ? 'A gym you removed has that name. Add it again instead.' : 'You already have a gym with that name'
+        );
+        return;
+      }
+      if (g) g.n = n;
+      else if (same) delete same.off; /* adding a removed gym again brings it back, with its old workouts */
+      else gs.push({ id: 'g' + uid(), n });
+      saveSettings();
+      closeSheet();
+      render();
+      toast(g ? 'Gym renamed' : 'Gym added');
+    },
+    delGym: b => {
+      const g = S.settings.gyms.find(x => x.id === b.dataset.id);
+      if (!g) return closeSheet();
+      g.off = 1;
+      saveSettings();
+      closeSheet();
+      render();
+      toast('Gym removed. Past workouts keep its name.', () => {
+        delete g.off;
+        saveSettings();
+        render();
+      });
+    },
     delCustom: b => {
       S.settings.custom = S.settings.custom.filter(c => c.id !== b.dataset.id);
       saveSettings();
@@ -3279,8 +3374,11 @@
         if (!isObj(j) || !j.ironclad) throw 0;
         delete j.active;
         cleanData(j); /* check everything before changing anything */
-        const bk = [S.settings.bkLast, S.settings.bkAt];
+        const bk = [S.settings.bkLast, S.settings.bkAt],
+          gyms = S.settings.gyms;
         S.settings = fillSettings(j.settings);
+        /* keep gyms the backup doesn't know, so workouts already here don't lose their label */
+        for (const g of gyms) if (!S.settings.gyms.some(x => x.id === g.id)) S.settings.gyms.push(g);
         S.settings.bkLast = bk[0] > S.settings.bkLast ? bk[0] : S.settings.bkLast;
         S.settings.bkAt = bk[1] > S.settings.bkAt ? bk[1] : S.settings.bkAt;
         saveSettings();
@@ -3364,6 +3462,9 @@
     } else if (k === 'restSec') {
       S.settings.rest.sec = +t.value;
       saveSettings();
+    } else if (k === 'gym') {
+      S.active.gym = t.value;
+      saveActive();
     } else if (k === 'adate' && t.value) {
       S.active.date = t.value;
       saveActive();

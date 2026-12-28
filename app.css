@@ -826,6 +826,20 @@ details.more summary {
   outline-offset: 0;
   background: var(--card);
 }
+.gym {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+.gym label {
+  font-size: 14px;
+  color: var(--mute);
+}
+.gym select {
+  flex: 1;
+  min-width: 0;
+}
 .anv {
   flex: none;
   width: 40px;
